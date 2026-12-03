@@ -100,7 +100,7 @@ class GitHubClient:
     def __init__(self, token: str | None = None, http_client: httpx.Client | None = None):
         self.token = token
         self._owns_client = http_client is None
-        self.client = http_client or httpx.Client(timeout=15.0)
+        self.client = http_client or httpx.Client(timeout=15.0, follow_redirects=True)
         self._commit_cache: dict[tuple[str, str], CommitFeatures] = {}
 
     def close(self) -> None:
