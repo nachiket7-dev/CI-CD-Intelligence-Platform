@@ -172,6 +172,14 @@ def run_experiment(
     X_tr, X_va, X_te = X.loc[tr], X.loc[va], X.loc[te]
     y_tr, y_va, y_te = y[tr.to_numpy()], y[va.to_numpy()], y[te.to_numpy()]
 
+    if len(np.unique(y_tr)) < 2 or len(np.unique(y_va)) < 2 or len(np.unique(y_te)) < 2:
+        raise ValueError("Train, validation, and test windows must each contain both passed and failed runs.")
+
+    if len(np.unique(y_tr)) < 2 or len(np.unique(y_va)) < 2 or len(np.unique(y_te)) < 2:
+        raise ValueError(
+            "Train, validation, and test windows must each contain both passed and failed runs."
+        )
+
     fitted = {}
     for name, kind in (("majority", "majority"), ("logreg", "logreg"), ("candidate", candidate_kind)):
         est = build_estimator(kind, seed, categorical_cols=cat_cols, numeric_cols=num_cols)

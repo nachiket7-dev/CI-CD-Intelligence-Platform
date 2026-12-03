@@ -8,6 +8,8 @@ import { SweepPanel, SweepTable } from "@/components/domain/SweepPanel";
 import { AblationPanel, AblationTable } from "@/components/domain/AblationPanel";
 import { RealDataPanel, RealDataTable } from "@/components/domain/RealDataPanel";
 import { DriftPanel, DriftTable } from "@/components/domain/DriftPanel";
+import { IntegrationPanel } from "@/components/domain/IntegrationPanel";
+import { RiskCalculator } from "@/components/domain/RiskCalculator";
 import { findTargetThreshold, interpolateMetrics, ThresholdChooser } from "@/components/domain/ThresholdChooser";
 import { SyntheticBanner } from "@/components/domain/SyntheticBanner";
 import { DataState } from "@/components/ui/DataState";
@@ -249,5 +251,81 @@ describe("DriftPanel", () => {
     expect(screen.getByText("No live runs to compare")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add live runs" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Simulate drift" })).toBeInTheDocument();
+  });
+});
+
+describe("IntegrationPanel & RiskCalculator", () => {
+  it("renders connected repositories and alert deliveries", () => {
+    const reposQuery = {
+      status: "success",
+      data: [
+        {
+          id: 1,
+          provider: "github",
+          full_name: "acme/web-platform",
+          enabled: true,
+          alert_threshold: 0.45,
+          has_slack_webhook: true,
+          has_discord_webhook: false,
+          post_pr_comment: true,
+          last_synced_at: null,
+          created_at: "2026-03-01T10:00:00",
+        },
+      ],
+      refetch: () => Promise.resolve(),
+    } as never;
+    const alertsQuery = {
+      status: "success",
+      data: [
+        {
+          id: 1,
+          run_id: 29,
+          prediction_id: 1,
+          channel: "slack",
+          threshold_used: 0.45,
+          probability: 0.62,
+          status: "sent",
+          detail: "HTTP 200",
+          created_at: "2026-03-01T10:05:00",
+        },
+      ],
+      refetch: () => Promise.resolve(),
+    } as never;
+
+    render(
+      <IntegrationPanel
+        reposQuery={reposQuery}
+        alertsQuery={alertsQuery}
+        canEdit={true}
+        onAddRepo={() => undefined}
+        onSyncRepo={() => undefined}
+        onDeleteRepo={() => undefined}
+      />,
+    );
+    expect(screen.getAllByText("acme/web-platform").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Slack").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("PR comment").length).toBeGreaterThan(0);
+    expect(screen.getByText("#29")).toBeInTheDocument();
+    expect(screen.getByText("sent")).toBeInTheDocument();
+  });
+
+  it("renders RiskCalculator estimated risk and signals", () => {
+    render(
+      <RiskCalculator
+        repos={["acme/web-platform"]}
+        onPredict={() => undefined}
+        result={{
+          probability: 0.58,
+          model_version: "v001-hist_gb",
+          signals: [
+            { feature: "touches_dependencies", value: 1, typical: 0, effect: 0.21 },
+          ],
+          features: {},
+        }}
+      />,
+    );
+    expect(screen.getByText("58%")).toBeInTheDocument();
+    expect(screen.getByText(/v001-hist_gb/)).toBeInTheDocument();
+    expect(screen.getByText("Top signals")).toBeInTheDocument();
   });
 });

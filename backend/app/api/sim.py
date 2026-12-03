@@ -9,6 +9,7 @@ from ..db import get_session
 from ..schemas import LiveRunsRequest, RunCounts, RunOut, SimulateRequest
 from ..services_data import add_live_runs, counts, scenario_catalog, simulate_into_db
 from ..services_models import active_model, predict_for_run
+from .auth import OperatorDep
 from .deps import SettingsDep
 from .serializers import run_out
 
@@ -22,15 +23,15 @@ def list_scenarios(settings: SettingsDep) -> list[dict[str, str]]:
 
 
 @router.post("/simulate", response_model=RunCounts)
-def simulate(body: SimulateRequest, db: DB, settings: SettingsDep) -> RunCounts:
-    """Replace all runs with a freshly simulated dataset. The model registry is kept."""
+def simulate(body: SimulateRequest, db: DB, settings: SettingsDep, _: OperatorDep) -> RunCounts:
+    """Replace all simulated runs with a freshly simulated dataset. The model registry is kept."""
     return RunCounts(
         **simulate_into_db(db, settings, body.scenarios, body.runs_per_scenario, body.seed, body.pending)
     )
 
 
 @router.post("/simulate/live", response_model=list[RunOut])
-def live_runs(body: LiveRunsRequest, db: DB, settings: SettingsDep) -> list[RunOut]:
+def live_runs(body: LiveRunsRequest, db: DB, settings: SettingsDep, _: OperatorDep) -> list[RunOut]:
     """Add new pending runs. If a model is active, each one is scored before it can finish."""
     runs = add_live_runs(
         db,

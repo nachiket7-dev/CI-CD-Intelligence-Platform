@@ -11,7 +11,7 @@ import { RunStatusBadge } from "@/components/ui/Badge";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Table, TD, TH } from "@/components/ui/Table";
 import { formatDateTime } from "@/lib/format";
-import { useLiveRuns, useRuns, useSimulate } from "@/lib/hooks";
+import { useAuthSession, useLiveRuns, useRuns, useSimulate } from "@/lib/hooks";
 import type { RunStatus } from "@/lib/types";
 import { useUrlState } from "@/lib/useUrlState";
 
@@ -20,12 +20,17 @@ const PAGE_SIZE = 25;
 export function RunsPage() {
   const [status, setStatus] = useUrlState("status", "all");
   const [repo, setRepo] = useUrlState("repo", "all");
+  const [source, setSource] = useUrlState("source", "all");
   const [page, setPage] = useUrlState("page", "0");
   const offset = Number(page) * PAGE_SIZE;
+
+  const session = useAuthSession();
+  const canOperate = !session.data?.auth_required || Boolean(session.data?.authenticated);
 
   const runs = useRuns({
     status: status === "all" ? undefined : (status as RunStatus),
     repo: repo === "all" ? undefined : repo,
+    source: source === "all" ? undefined : source,
     limit: PAGE_SIZE,
     offset,
   });
@@ -42,16 +47,22 @@ export function RunsPage() {
     <>
       <PageHeader
         title="Runs"
-        description="Every simulated CI run, newest first. Pending runs are scored before they finish."
+        description={
+          source === "github"
+            ? "Live GitHub Actions runs, newest first. Pending runs are scored before they finish."
+            : "Every CI run, newest first. Pending runs are scored before they finish."
+        }
         actions={
-          <>
-            <Button onClick={() => live.mutate(5)} busy={live.isPending} disabled={!counts?.total}>
-              Add 5 live runs
-            </Button>
-            <Button variant="primary" onClick={() => simulate.mutate()} busy={simulate.isPending}>
-              Generate dataset
-            </Button>
-          </>
+          canOperate && source !== "github" ? (
+            <>
+              <Button onClick={() => live.mutate(5)} busy={live.isPending} disabled={!counts?.total}>
+                Add 5 live runs
+              </Button>
+              <Button variant="primary" onClick={() => simulate.mutate()} busy={simulate.isPending}>
+                Generate dataset
+              </Button>
+            </>
+          ) : undefined
         }
       />
       {(simulate.isError || live.isError) && (
@@ -72,13 +83,26 @@ export function RunsPage() {
               { value: "failed", label: "Failed", count: counts?.failed },
             ]}
           />
-          <SelectField
-            label="Repository"
-            name="repo"
-            value={repo}
-            onChange={(e) => change(setRepo)(e.target.value)}
-            options={[{ value: "all", label: "All repositories" }, ...(runs.data?.repos ?? []).map((r) => ({ value: r, label: r }))]}
-          />
+          <div className="flex flex-wrap items-center gap-3">
+            <SelectField
+              label="Source"
+              name="source"
+              value={source}
+              onChange={(e) => change(setSource)(e.target.value)}
+              options={[
+                { value: "all", label: "All sources" },
+                { value: "github", label: "GitHub Actions" },
+                { value: "simulator", label: "Sandbox simulator" },
+              ]}
+            />
+            <SelectField
+              label="Repository"
+              name="repo"
+              value={repo}
+              onChange={(e) => change(setRepo)(e.target.value)}
+              options={[{ value: "all", label: "All repositories" }, ...(runs.data?.repos ?? []).map((r) => ({ value: r, label: r }))]}
+            />
+          </div>
         </div>
         <DataState
           query={runs}

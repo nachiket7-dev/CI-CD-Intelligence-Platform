@@ -7,6 +7,9 @@
  */
 import type {
   AblationReport,
+  AdHocPredictRequest,
+  AlertDelivery,
+  BackgroundJob,
   CandidateKind,
   DriftReport,
   Model,
@@ -14,6 +17,8 @@ import type {
   Prediction,
   RealDataReport,
   Report,
+  RepositoryCreateRequest,
+  RepositoryIntegration,
   Run,
   RunDetail,
   Signal,
@@ -613,19 +618,71 @@ export const SAMPLE_DRIFT_REPORT: DriftReport = {
   ],
 };
 let latestDrift: DriftReport | null = SAMPLE_DRIFT_REPORT;
+let mockAuthenticated = true;
+const mockRepos: RepositoryIntegration[] = [
+  {
+    id: 1,
+    provider: "github",
+    full_name: "acme/web-platform",
+    enabled: true,
+    alert_threshold: 0.45,
+    has_slack_webhook: true,
+    has_discord_webhook: false,
+    post_pr_comment: true,
+    last_synced_at: iso(Date.now() - 18 * 60_000),
+    created_at: iso(Date.now() - 86_400_000),
+  },
+];
+const mockAlerts: AlertDelivery[] = [
+  {
+    id: 1,
+    run_id: 29,
+    prediction_id: 1,
+    channel: "slack",
+    threshold_used: 0.45,
+    probability: 0.62,
+    status: "sent",
+    detail: "HTTP 200",
+    created_at: iso(Date.now() - 12 * 60_000),
+  },
+];
+const mockJobs: BackgroundJob[] = [];
 
 function fail(status: number, message: string): never {
   throw Object.assign(new Error(message), { status });
 }
 
-export async function mockRequest<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+export async function mockRequest<T>(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   await wait();
   const url = new URL(path, "http://mock");
   const p = url.pathname;
   const out = (value: unknown) => value as T;
 
   if (method === "GET" && p === "/health")
-    return out({ status: "ok", active_model: models.find((m) => m.status === "active")?.version ?? null, runs: counts(runs), scenarios: REPOS });
+    return out({
+      status: "ok",
+      mode: "simulator",
+      auth_required: false,
+      connected_repos: mockRepos.length,
+      active_model: models.find((m) => m.status === "active")?.version ?? null,
+      runs: counts(runs),
+      scenarios: REPOS,
+    });
+
+  if (method === "GET" && p === "/auth/session")
+    return out({ auth_required: false, authenticated: mockAuthenticated });
+  if (method === "POST" && p === "/auth/login") {
+    mockAuthenticated = true;
+    return out({ auth_required: false, authenticated: true });
+  }
+  if (method === "POST" && p === "/auth/logout") {
+    mockAuthenticated = false;
+    return out({ auth_required: false, authenticated: false });
+  }
 
   if (method === "GET" && p === "/runs") {
     const status = url.searchParams.get("status");
@@ -725,6 +782,115 @@ export async function mockRequest<T>(method: "GET" | "POST", path: string, body?
     return out(latestDrift);
   }
   if (method === "GET" && p === "/tracker") return out(tracker());
+
+  const threshMatch = p.match(/^\/models\/(\d+)\/threshold$/);
+  if (method === "PATCH" && threshMatch) {
+    const model = models.find((m) => m.id === Number(threshMatch[1]));
+    if (!model) fail(404, "Model does not exist.");
+    model.alert_threshold = (body as { alert_threshold: number }).alert_threshold;
+    return out(model);
+  }
+
+  if (method === "GET" && p === "/integrations/github/repos") return out(mockRepos);
+  if (method === "POST" && p === "/integrations/github/repos") {
+    const req = body as RepositoryCreateRequest;
+    const rec: RepositoryIntegration = {
+      id: mockRepos.length + 1,
+      provider: "github",
+      full_name: req.full_name,
+      enabled: true,
+      alert_threshold: req.alert_threshold ?? 0.5,
+      has_slack_webhook: Boolean(req.slack_webhook_url),
+      has_discord_webhook: Boolean(req.discord_webhook_url),
+      post_pr_comment: Boolean(req.post_pr_comment),
+      last_synced_at: null,
+      created_at: iso(Date.now()),
+    };
+    mockRepos.unshift(rec);
+    return out(rec);
+  }
+  const delRepo = p.match(/^\/integrations\/github\/repos\/(\d+)$/);
+  if (method === "DELETE" && delRepo) {
+    const idx = mockRepos.findIndex((r) => r.id === Number(delRepo[1]));
+    if (idx >= 0) mockRepos.splice(idx, 1);
+    return out({ status: "deleted" });
+  }
+  const syncRepo = p.match(/^\/integrations\/github\/repos\/(\d+)\/sync$/);
+  if (method === "POST" && syncRepo) {
+    const repo = mockRepos.find((r) => r.id === Number(syncRepo[1]));
+    if (repo) repo.last_synced_at = iso(Date.now());
+    const job: BackgroundJob = {
+      id: mockJobs.length + 1,
+      kind: "github_sync",
+      status: "succeeded",
+      payload: { repo_id: Number(syncRepo[1]), full_name: repo?.full_name ?? "unknown" },
+      result_ref: { synced: 42, skipped: 8, total_fetched: 50 },
+      created_at: iso(Date.now()),
+      started_at: iso(Date.now()),
+      finished_at: iso(Date.now()),
+    };
+    mockJobs.unshift(job);
+    return out(job);
+  }
+  if (method === "GET" && p === "/alerts") return out(mockAlerts);
+  const jobMatch = p.match(/^\/jobs\/(\d+)$/);
+  if (method === "GET" && jobMatch) {
+    const j = mockJobs.find((x) => x.id === Number(jobMatch[1]));
+    if (!j) fail(404, "Job does not exist.");
+    return out(j);
+  }
+  if (method === "POST" && p === "/predict") {
+    const req = body as AdHocPredictRequest;
+    const active = models.find((m) => m.status === "active") ?? models[0];
+    const base =
+      0.09 +
+      (req.touches_dependencies ? 0.21 : 0) +
+      (req.touches_ci_config ? 0.14 : 0) +
+      Math.min(0.24, req.lines_changed / 1800) +
+      Math.min(0.16, req.queue_depth_at_start * 0.018);
+    const probability = Math.max(0.02, Math.min(0.95, Math.round(base * 1000) / 1000));
+    const signals: Signal[] = [
+      {
+        feature: "touches_dependencies",
+        value: req.touches_dependencies,
+        typical: 0,
+        effect: req.touches_dependencies ? 0.21 : -0.02,
+      },
+      {
+        feature: "lines_changed",
+        value: req.lines_changed,
+        typical: 52,
+        effect: Math.round(((req.lines_changed - 52) / 1800) * 1000) / 1000,
+      },
+      {
+        feature: "queue_depth_at_start",
+        value: req.queue_depth_at_start,
+        typical: 3,
+        effect: Math.round((req.queue_depth_at_start - 3) * 0.015 * 1000) / 1000,
+      },
+      {
+        feature: "touches_ci_config",
+        value: req.touches_ci_config,
+        typical: 0,
+        effect: req.touches_ci_config ? 0.14 : -0.01,
+      },
+    ];
+    return out({
+      probability,
+      model_version: active?.version ?? "v001-hist_gb",
+      signals,
+      features: {
+        repo: req.repo,
+        workflow_name: req.workflow_name,
+        trigger_type: req.trigger_type,
+        files_changed: req.files_changed,
+        lines_changed: req.lines_changed,
+        touches_dependencies: req.touches_dependencies,
+        touches_ci_config: req.touches_ci_config,
+        queue_depth_at_start: req.queue_depth_at_start,
+      },
+    });
+  }
 
   return fail(404, `Mock route not implemented: ${method} ${p}`);
 }

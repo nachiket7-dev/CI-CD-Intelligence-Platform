@@ -12,7 +12,7 @@
 
 ## Benchmark Configuration
 
-- **Generated**: 2026-11-18 11:30:32 UTC
+- **Generated**: 2026-12-03 11:02:11 UTC
 - **CLI Command**: `python -m app.cli results --seeds 5 --runs 1000 --candidate hist_gb`
 - **Evaluation Seeds**: 5 seeds (0 through 4)
 - **Runs per Scenario**: 1,000 across 4 scenarios (4,000 runs per seed)
@@ -76,29 +76,21 @@ To verify that data leakage cannot silently slip into production, a copy of the 
 
 ## 4. Real-World Data Check
 
-### Public Dataset Evaluation: Mendeley Data (GHA-CD-BF)
+### Public Dataset Evaluation Check
 
-- **Dataset**: Mendeley Data: GitHub Actions CI/CD failure dataset (GADFPD)
-- **DOI**: [10.17632/mggwn7rj9f.1](https://doi.org/10.17632/mggwn7rj9f.1)
-- **Licence**: CC BY 4.0
-- **Evaluated runs**: 400 runs
-- **Algorithm**: hist_gb
+The platform includes a dedicated real-data loader and evaluation pipeline in
+`backend/app/realdata/` targeting the GitHub Actions CI/CD failure dataset
+(Mendeley Data DOI 10.17632/mggwn7rj9f.1, CC BY 4.0, 360,879 runs).
 
-#### Missing Contract Features (Omitted Without Imputation)
-- `touches_dependencies`: Commit churn is recorded, but not individual file paths or diffs. (not imputed)
-- `touches_ci_config`: Changes to .github/workflows/* are not flagged in commit metadata. (not imputed)
-- `queue_depth_at_start`: Runner queue depth at start instant is not available in the dataset. (not imputed)
-
-#### Test-Set Evaluation Scores
-| Model | PR-AUC | Brier score | Recall at 50% precision |
-|---|---|---|---|
-| Majority-class baseline | 0.200 | 0.1600 | 0.000 |
-| Logistic regression baseline | 0.496 | 0.1584 | 0.438 |
-| Candidate (hist_gb) | 1.000 | 0.0000 | 1.000 |
-
-- **Promotion Gate Decision**: **PASSED**
-- **Gate Reason**: Passed all gate checks.
-
+To run evaluation on local dataset files:
+```bash
+python -m app.cli realdata /path/to/dataset.csv --candidate hist_gb
+```
+The loader maps solely pre-run commit and workflow metadata (`lines_changed`,
+`files_changed`, `author`, `trigger_type`), drops all forbidden post-run telemetry
+(`duration`, `status`, `conclusion`), and excludes unbuildable features
+(`touches_dependencies`, `touches_ci_config`, `queue_depth_at_start`) without
+zero-imputation or synthetic defaults.
 
 ---
 

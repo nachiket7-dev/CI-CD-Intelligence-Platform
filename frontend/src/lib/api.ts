@@ -1,9 +1,20 @@
 import { mockRequest } from "./mocks";
 import type {
+  AblationReport,
+  AblationRequest,
+  AdHocPredictRequest,
+  AdHocPredictResponse,
+  AlertDelivery,
+  AuthSession,
+  BackgroundJob,
   CandidateKind,
+  DriftReport,
   Health,
   Model,
+  RealDataReport,
   Report,
+  RepositoryCreateRequest,
+  RepositoryIntegration,
   Run,
   RunCounts,
   RunDetail,
@@ -12,10 +23,6 @@ import type {
   SweepReport,
   SweepRequest,
   Tracker,
-  AblationReport,
-  AblationRequest,
-  RealDataReport,
-  DriftReport,
 } from "./types";
 
 /** Set VITE_USE_MOCKS=true (npm run dev:mock) to build UI without the backend running. */
@@ -30,13 +37,18 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   if (USE_MOCKS) return mockRequest<T>(method, path, body);
 
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
       method,
+      credentials: "include",
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -77,11 +89,14 @@ export const api = {
     const body = typeof options === "number" ? { count: options } : options;
     return request<Run[]>("POST", "/simulate/live", body);
   },
-  models: () => request<Model[]>("GET", "/models"),
-  train: (candidate: CandidateKind, seed = 42) => request<Model>("POST", "/models/train", { candidate, seed }),
+  models: (source?: string) => request<Model[]>("GET", `/models${query({ source })}`),
+  train: (candidate: CandidateKind, seed = 42, source = "simulator") =>
+    request<Model>("POST", "/models/train", { candidate, seed, source }),
   promote: (id: number) => request<Model>("POST", `/models/${id}/promote`),
+  updateModelThreshold: (id: number, alert_threshold: number) =>
+    request<Model>("PATCH", `/models/${id}/threshold`, { alert_threshold }),
   report: (modelId?: number) => request<Report>("GET", modelId ? `/reports/${modelId}` : "/reports/latest"),
-  tracker: () => request<Tracker>("GET", "/tracker"),
+  tracker: (source?: string) => request<Tracker>("GET", `/tracker${query({ source })}`),
   latestSweep: async () => {
     try {
       return await request<SweepReport | null>("GET", "/reports/sweeps/latest");
@@ -108,12 +123,25 @@ export const api = {
       throw err;
     }
   },
-  drift: async (recentRuns = 100) => {
+  drift: async (recentRuns = 100, source?: string) => {
     try {
-      return await request<DriftReport | null>("GET", `/drift${query({ recent_runs: recentRuns })}`);
+      return await request<DriftReport | null>("GET", `/drift${query({ recent_runs: recentRuns, source })}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return null;
       throw err;
     }
   },
+  authSession: () => request<AuthSession>("GET", "/auth/session"),
+  login: (token: string) => request<AuthSession>("POST", "/auth/login", { token }),
+  logout: () => request<AuthSession>("POST", "/auth/logout"),
+  repos: () => request<RepositoryIntegration[]>("GET", "/integrations/github/repos"),
+  createRepo: (body: RepositoryCreateRequest) =>
+    request<RepositoryIntegration>("POST", "/integrations/github/repos", body),
+  deleteRepo: (id: number) => request<{ status: string }>("DELETE", `/integrations/github/repos/${id}`),
+  syncRepo: (id: number, limit = 200) =>
+    request<BackgroundJob>("POST", `/integrations/github/repos/${id}/sync${query({ limit })}`),
+  alerts: (limit = 50) => request<AlertDelivery[]>("GET", `/alerts${query({ limit })}`),
+  job: (id: number) => request<BackgroundJob>("GET", `/jobs/${id}`),
+  predictAdHoc: (body: AdHocPredictRequest, source?: string) =>
+    request<AdHocPredictResponse>("POST", `/predict${query({ source })}`, body),
 };

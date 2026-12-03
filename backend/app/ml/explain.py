@@ -22,14 +22,15 @@ def top_signals(
     model: Any, row: pd.DataFrame, reference: dict[str, Any], k: int = 4
 ) -> tuple[float, list[dict[str, Any]]]:
     """Return (probability, top-k signals) for a single-row feature frame."""
-    base_row = row.iloc[0]
+    active_cols = [c for c in FEATURE_COLUMNS if c in reference and c in row.columns]
+    base_row = row[active_cols].iloc[0]
     variants = [base_row.to_dict()]
-    for col in FEATURE_COLUMNS:
+    for col in active_cols:
         swapped = base_row.to_dict()
         swapped[col] = reference[col]
         variants.append(swapped)
-    frame = pd.DataFrame(variants, columns=FEATURE_COLUMNS)
-    for col in row.columns:
+    frame = pd.DataFrame(variants, columns=active_cols)
+    for col in active_cols:
         frame[col] = frame[col].astype(row[col].dtype)
     probs = model.predict_proba(frame)[:, 1]
     p = float(probs[0])
@@ -40,7 +41,7 @@ def top_signals(
             "typical": _plain(reference[col]),
             "effect": float(p - probs[i + 1]),
         }
-        for i, col in enumerate(FEATURE_COLUMNS)
+        for i, col in enumerate(active_cols)
     ]
     signals.sort(key=lambda s: abs(s["effect"]), reverse=True)
     return p, signals[:k]

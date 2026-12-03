@@ -1,13 +1,25 @@
 from __future__ import annotations
 
-from ..orm import AblationRecord, ModelRecord, RealDataRecord, Run, SweepRecord
+from ..orm import (
+    AblationRecord,
+    AlertDelivery,
+    BackgroundJob,
+    ModelRecord,
+    RealDataRecord,
+    RepositoryIntegration,
+    Run,
+    SweepRecord,
+)
 from ..schemas import (
     AblationOut,
+    AlertDeliveryOut,
+    BackgroundJobOut,
     ModelOut,
     OutcomeOut,
     PredictionOut,
     RealDataReportOut,
     ReportOut,
+    RepositoryOut,
     RunDetailOut,
     RunOut,
     SweepOut,
@@ -24,6 +36,12 @@ def run_out(run: Run) -> RunOut:
     status = "pending" if run.outcome is None else ("failed" if run.outcome.failed else "passed")
     return RunOut(
         id=run.id,
+        source=run.source,
+        external_run_id=run.external_run_id,
+        run_attempt=run.run_attempt,
+        commit_sha=run.commit_sha,
+        branch=run.branch,
+        html_url=run.html_url,
         repo=run.repo,
         workflow_name=run.workflow_name,
         trigger_type=run.trigger_type,
@@ -56,7 +74,8 @@ def prediction_out(run: Run) -> PredictionOut | None:
 
 def run_detail(run: Run) -> RunDetailOut:
     pred, outcome = _latest(run), run.outcome
-    trail = [TrailEvent(kind="started", label="Run started", at=run.started_at, clock="simulated")]
+    event_clock = "simulated" if run.source == "simulator" else "system"
+    trail = [TrailEvent(kind="started", label="Run started", at=run.started_at, clock=event_clock)]
     if pred:
         trail.append(
             TrailEvent(
@@ -72,7 +91,7 @@ def run_detail(run: Run) -> RunDetailOut:
                 kind="finished",
                 label="Run failed" if outcome.failed else "Run passed",
                 at=outcome.finished_at,
-                clock="simulated",
+                clock=event_clock,
             )
         )
         trail.append(
@@ -143,3 +162,26 @@ def realdata_out(record: RealDataRecord) -> RealDataReportOut:
         missing_contract_features=record.missing_contract_features,
         dropped_columns=record.dropped_columns,
     )
+
+
+def repository_out(rec: RepositoryIntegration) -> RepositoryOut:
+    return RepositoryOut(
+        id=rec.id,
+        provider=rec.provider,
+        full_name=rec.full_name,
+        enabled=rec.enabled,
+        alert_threshold=rec.alert_threshold,
+        has_slack_webhook=bool(rec.slack_webhook_url),
+        has_discord_webhook=bool(rec.discord_webhook_url),
+        post_pr_comment=rec.post_pr_comment,
+        last_synced_at=rec.last_synced_at,
+        created_at=rec.created_at,
+    )
+
+
+def alert_out(rec: AlertDelivery) -> AlertDeliveryOut:
+    return AlertDeliveryOut.model_validate(rec, from_attributes=True)
+
+
+def job_out(rec: BackgroundJob) -> BackgroundJobOut:
+    return BackgroundJobOut.model_validate(rec, from_attributes=True)

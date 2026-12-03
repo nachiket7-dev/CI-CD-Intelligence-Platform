@@ -108,6 +108,8 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
       { name: "run-detail", path: "/runs/1", readySelector: "h1:has-text('Run 1')" },
       { name: "models", path: "/models", readySelector: "h1:has-text('Models')" },
       { name: "tracker", path: "/tracker", readySelector: "h1:has-text('Prediction tracker')" },
+      { name: "integrations", path: "/integrations", readySelector: "h1:has-text('Integrations')" },
+      { name: "predict", path: "/predict", readySelector: "h1:has-text('Risk check')" },
     ];
 
     const viewports = [

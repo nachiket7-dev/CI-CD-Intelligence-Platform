@@ -28,6 +28,11 @@ class LiveRunsRequest(BaseModel):
 class TrainRequest(BaseModel):
     candidate: CandidateKind = "hist_gb"
     seed: int = 42
+    source: str = "simulator"
+
+
+class ThresholdUpdateRequest(BaseModel):
+    alert_threshold: float = Field(..., ge=0.01, le=0.99)
 
 
 class SweepRequest(BaseModel):
@@ -68,6 +73,12 @@ class PredictionOut(BaseModel):
 
 class RunOut(BaseModel):
     id: int
+    source: str = "simulator"
+    external_run_id: str | None = None
+    run_attempt: int = 1
+    commit_sha: str | None = None
+    branch: str | None = None
+    html_url: str | None = None
     repo: str
     workflow_name: str
     trigger_type: str
@@ -113,9 +124,11 @@ class RunListOut(BaseModel):
 class ModelOut(BaseModel):
     id: int
     version: str
+    source: str = "simulator"
     algo: str
     seed: int
     status: Literal["candidate", "active", "rejected", "retired"]
+    alert_threshold: float | None = None
     created_at: datetime
     n_train: int
     n_val: int
@@ -241,9 +254,74 @@ class TrackerOut(BaseModel):
 
 class HealthOut(BaseModel):
     status: Literal["ok"]
+    mode: Literal["live", "mixed", "simulator"] = "simulator"
+    auth_required: bool = False
+    connected_repos: int = 0
     active_model: str | None
     runs: RunCounts
     scenarios: list[str]
+
+
+class RepositoryCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=3, max_length=160)
+    alert_threshold: float | None = Field(default=0.5, ge=0.01, le=0.99)
+    slack_webhook_url: str | None = Field(default=None, max_length=500)
+    discord_webhook_url: str | None = Field(default=None, max_length=500)
+    post_pr_comment: bool = False
+
+
+class RepositoryUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    alert_threshold: float | None = Field(default=None, ge=0.01, le=0.99)
+    slack_webhook_url: str | None = Field(default=None, max_length=500)
+    discord_webhook_url: str | None = Field(default=None, max_length=500)
+    post_pr_comment: bool | None = None
+
+
+class RepositoryOut(BaseModel):
+    id: int
+    provider: str
+    full_name: str
+    enabled: bool
+    alert_threshold: float | None
+    has_slack_webhook: bool
+    has_discord_webhook: bool
+    post_pr_comment: bool
+    last_synced_at: datetime | None
+    created_at: datetime
+
+
+class AlertDeliveryOut(BaseModel):
+    id: int
+    run_id: int
+    prediction_id: int
+    channel: str
+    threshold_used: float
+    probability: float
+    status: str
+    detail: str
+    created_at: datetime
+
+
+class BackgroundJobOut(BaseModel):
+    id: int
+    kind: str
+    status: str
+    payload: dict[str, Any]
+    result_ref: dict[str, Any] | None = None
+    error: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class AuthSessionOut(BaseModel):
+    auth_required: bool
+    authenticated: bool
+
+
+class LoginRequest(BaseModel):
+    token: str = Field(..., min_length=1)
 
 
 class NumericDriftRow(BaseModel):

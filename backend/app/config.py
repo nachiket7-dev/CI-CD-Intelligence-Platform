@@ -27,6 +27,16 @@ class Settings:
     mlflow_tracking_uri: str | None = None
     mlflow_experiment_name: str = "ci-cd-intelligence"
 
+    # Production showcase & GitHub integration settings
+    auth_required: bool = False
+    admin_token: str | None = None
+    github_token: str | None = None
+    github_webhook_secret: str | None = None
+    public_base_url: str = "http://localhost:5173"
+    enable_scheduler: bool = False
+    scheduler_interval_s: int = 300
+    predict_rate_limit_per_min: int = 30
+
     @classmethod
     def from_env(cls) -> Settings:
         d = cls()
@@ -38,6 +48,8 @@ class Settings:
             "CI_INTEL_MLFLOW_EXPERIMENT_NAME",
             os.getenv("MLFLOW_EXPERIMENT_NAME", d.mlflow_experiment_name),
         )
+        auth_required = os.getenv("CI_INTEL_AUTH_REQUIRED", "false").lower() in ("true", "1", "yes")
+        enable_scheduler = os.getenv("CI_INTEL_ENABLE_SCHEDULER", "false").lower() in ("true", "1", "yes")
         return cls(
             database_url=os.getenv("CI_INTEL_DATABASE_URL", d.database_url),
             models_dir=Path(os.getenv("CI_INTEL_MODELS_DIR", str(d.models_dir))),
@@ -50,4 +62,14 @@ class Settings:
             enable_mlflow=enable_mlflow,
             mlflow_tracking_uri=mlflow_tracking_uri,
             mlflow_experiment_name=mlflow_experiment_name,
+            auth_required=auth_required,
+            admin_token=os.getenv("CI_INTEL_ADMIN_TOKEN") or None,
+            github_token=os.getenv("CI_INTEL_GITHUB_TOKEN") or None,
+            github_webhook_secret=os.getenv("CI_INTEL_GITHUB_WEBHOOK_SECRET") or None,
+            public_base_url=os.getenv("CI_INTEL_PUBLIC_BASE_URL", d.public_base_url).rstrip("/"),
+            enable_scheduler=enable_scheduler,
+            scheduler_interval_s=int(os.getenv("CI_INTEL_SCHEDULER_INTERVAL_S", d.scheduler_interval_s)),
+            predict_rate_limit_per_min=int(
+                os.getenv("CI_INTEL_PREDICT_RATE_LIMIT_PER_MIN", d.predict_rate_limit_per_min)
+            ),
         )

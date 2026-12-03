@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .clock import utcnow
 from .config import Settings
 from .contract import PRE_RUN_COLUMNS
-from .orm import Outcome, Prediction, Run, SimTruth
+from .orm import AlertDelivery, Outcome, Prediction, Run, SimTruth
 from .simulator.generate import simulate
 from .simulator.scenarios import Scenario, load_scenarios
 
@@ -44,11 +44,12 @@ def get_run(db: Session, run_id: int) -> Run:
     return run
 
 
-def finished_runs_frame(db: Session) -> pd.DataFrame:
+def finished_runs_frame(db: Session, source: str | None = None) -> pd.DataFrame:
     """Finished runs: pre-run columns plus finished_at and failed (no duration, by design)."""
-    rows = db.execute(
-        select(Run, Outcome).join(Outcome, Outcome.run_id == Run.id).order_by(Run.started_at, Run.id)
-    ).all()
+    stmt = select(Run, Outcome).join(Outcome, Outcome.run_id == Run.id).order_by(Run.started_at, Run.id)
+    if source is not None:
+        stmt = stmt.where(Run.source == source)
+    rows = db.execute(stmt).all()
     records = [
         {**{c: getattr(r, c) for c in PRE_RUN_COLUMNS}, "finished_at": o.finished_at, "failed": o.failed}
         for r, o in rows
@@ -61,14 +62,98 @@ def finished_runs_frame(db: Session) -> pd.DataFrame:
     return frame
 
 
-def counts(db: Session, repo: str | None = None) -> dict[str, int]:
+def recent_history_for_targets(db: Session, targets: pd.DataFrame, source: str, window: int) -> pd.DataFrame:
+    """Fetch only the bounded recent finished runs needed to score ``targets`` in O(window)."""
+    cols = ["repo", "workflow_name", "author", "finished_at", "failed"]
+    if targets.empty:
+        return pd.DataFrame(columns=cols)
+
+    max_started = pd.to_datetime(targets["started_at"]).max().to_pydatetime()
+    wf_pairs = {(str(r.repo), str(r.workflow_name)) for r in targets.itertuples(index=False)}
+    author_pairs = {(str(r.repo), str(r.author)) for r in targets.itertuples(index=False)}
+
+    seen_ids: set[int] = set()
+    records: list[dict[str, object]] = []
+
+    def _collect(rows) -> None:
+        for run, outcome in rows:
+            if run.id in seen_ids:
+                continue
+            seen_ids.add(run.id)
+            records.append(
+                {
+                    "repo": run.repo,
+                    "workflow_name": run.workflow_name,
+                    "author": run.author,
+                    "finished_at": outcome.finished_at,
+                    "failed": outcome.failed,
+                }
+            )
+
+    for repo, wf in wf_pairs:
+        wf_rows = db.execute(
+            select(Run, Outcome)
+            .join(Outcome, Outcome.run_id == Run.id)
+            .where(
+                Run.source == source,
+                Run.repo == repo,
+                Run.workflow_name == wf,
+                Outcome.finished_at <= max_started,
+            )
+            .order_by(Outcome.finished_at.desc(), Run.id.desc())
+            .limit(window)
+        ).all()
+        _collect(wf_rows)
+
+        last_fail = db.execute(
+            select(Run, Outcome)
+            .join(Outcome, Outcome.run_id == Run.id)
+            .where(
+                Run.source == source,
+                Run.repo == repo,
+                Run.workflow_name == wf,
+                Outcome.failed.is_(True),
+                Outcome.finished_at <= max_started,
+            )
+            .order_by(Outcome.finished_at.desc(), Run.id.desc())
+            .limit(1)
+        ).all()
+        _collect(last_fail)
+
+    for repo, author in author_pairs:
+        author_rows = db.execute(
+            select(Run, Outcome)
+            .join(Outcome, Outcome.run_id == Run.id)
+            .where(
+                Run.source == source,
+                Run.repo == repo,
+                Run.author == author,
+                Outcome.finished_at <= max_started,
+            )
+            .order_by(Outcome.finished_at.desc(), Run.id.desc())
+            .limit(window)
+        ).all()
+        _collect(author_rows)
+
+    frame = pd.DataFrame.from_records(records)
+    if frame.empty:
+        return pd.DataFrame(columns=cols)
+    frame["finished_at"] = pd.to_datetime(frame["finished_at"])
+    return frame
+
+
+def counts(db: Session, repo: str | None = None, source: str | None = None) -> dict[str, int]:
     base = select(func.count()).select_from(Run)
     if repo:
         base = base.where(Run.repo == repo)
+    if source:
+        base = base.where(Run.source == source)
     total = db.scalar(base) or 0
     done = select(func.count()).select_from(Outcome).join(Run, Run.id == Outcome.run_id)
     if repo:
         done = done.where(Run.repo == repo)
+    if source:
+        done = done.where(Run.source == source)
     failed = db.scalar(done.where(Outcome.failed.is_(True))) or 0
     passed = db.scalar(done.where(Outcome.failed.is_(False))) or 0
     return {"total": total, "pending": total - failed - passed, "passed": passed, "failed": failed}
@@ -111,12 +196,16 @@ def simulate_into_db(
     db: Session, settings: Settings, names: list[str] | None, runs_per_scenario: int, seed: int, pending: int
 ) -> dict[str, int]:
     scenarios = pick_scenarios(settings, names)
-    for table in (Prediction, SimTruth, Outcome, Run):  # replace runs; keep the model registry
-        db.execute(delete(table))
+    sim_run_ids = select(Run.id).where(Run.source == "simulator")
+    db.execute(delete(AlertDelivery).where(AlertDelivery.run_id.in_(sim_run_ids)))
+    db.execute(delete(Prediction).where(Prediction.run_id.in_(sim_run_ids)))
+    db.execute(delete(SimTruth).where(SimTruth.run_id.in_(sim_run_ids)))
+    db.execute(delete(Outcome).where(Outcome.run_id.in_(sim_run_ids)))
+    db.execute(delete(Run).where(Run.source == "simulator"))
     frame = simulate(scenarios, runs_per_scenario, seed)
     _store(db, frame, min(pending, len(frame)))
     db.commit()
-    return counts(db)
+    return counts(db, source="simulator")
 
 
 def add_live_runs(
@@ -128,11 +217,11 @@ def add_live_runs(
     drift: bool = False,
     drift_queue_boost: float = 0.0,
 ) -> list[Run]:
-    """Append pending runs after the latest run, as if new commits just arrived."""
-    last = db.scalar(select(func.max(Run.started_at)))
+    """Append pending simulated runs after the latest simulated run."""
+    last = db.scalar(select(func.max(Run.started_at)).where(Run.source == "simulator"))
     if last is None:
-        raise DomainError("There are no runs yet. Generate a dataset first.")
-    total = db.scalar(select(func.count()).select_from(Run)) or 0
+        raise DomainError("There are no simulated runs yet. Generate a dataset first.")
+    total = db.scalar(select(func.count()).select_from(Run).where(Run.source == "simulator")) or 0
     scenarios = pick_scenarios(settings, None)
     frame = simulate(
         scenarios,

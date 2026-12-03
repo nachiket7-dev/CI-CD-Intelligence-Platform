@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { featureLabel, formatDateTime, formatDuration, formatFeatureValue } from "@/lib/format";
-import { useFinishRun, useHealth, useRun, useScoreRun } from "@/lib/hooks";
+import { useAuthSession, useFinishRun, useHealth, useRun, useScoreRun } from "@/lib/hooks";
 
 function Facts({ items }: { items: [string, string][] }) {
   return (
@@ -28,9 +28,11 @@ export function RunDetailPage() {
   const id = Number(useParams().id);
   const run = useRun(id);
   const health = useHealth();
+  const session = useAuthSession();
   const score = useScoreRun();
   const finish = useFinishRun();
   const error = score.error ?? finish.error;
+  const canOperate = !session.data?.auth_required || Boolean(session.data?.authenticated);
 
   return (
     <>
@@ -44,7 +46,7 @@ export function RunDetailPage() {
               title={`Run ${r.id}`}
               description={`${r.workflow_name} in ${r.repo}, triggered by ${r.trigger_type.replace("_", " ")} from ${r.author}.`}
               actions={
-                r.status === "pending" && (
+                r.status === "pending" && canOperate ? (
                   <>
                     {!r.prediction && (
                       <Button
@@ -56,14 +58,20 @@ export function RunDetailPage() {
                         Score this run
                       </Button>
                     )}
-                    <Button
-                      busy={finish.isPending}
-                      onClick={() => finish.mutate(r.id)}
-                    >
-                      Finish run
-                    </Button>
+                    {r.source !== "github" && (
+                      <Button
+                        busy={finish.isPending}
+                        onClick={() => finish.mutate(r.id)}
+                      >
+                        Finish run
+                      </Button>
+                    )}
                   </>
-                )
+                ) : r.html_url ? (
+                  <a href={r.html_url} target="_blank" rel="noreferrer" className="text-sm text-accent hover:underline">
+                    View on GitHub
+                  </a>
+                ) : undefined
               }
             />
             {error && <p role="alert" aria-live="assertive" className="mb-4 text-bad">{error.message}</p>}

@@ -1,7 +1,24 @@
 import { USE_MOCKS } from "@/lib/api";
 
-/** Always visible. Every number in this product comes from a simulator, and the UI says so. */
-export function SyntheticBanner() {
+/** Always visible. States whether the current environment shows live GitHub telemetry or synthetic runs. */
+export function SyntheticBanner({
+  mode,
+  connectedRepos = 0,
+}: {
+  mode?: "live" | "mixed" | "simulator";
+  connectedRepos?: number;
+}) {
+  if (!USE_MOCKS && mode === "live") {
+    return (
+      <div role="note" className="border-b border-rule bg-paper-3 text-sm text-ink-2">
+        <div className="container py-1.5">
+          Live GitHub Actions telemetry across{" "}
+          <span className="num font-outlier text-ink">{connectedRepos}</span>{" "}
+          connected {connectedRepos === 1 ? "repository" : "repositories"}.
+        </div>
+      </div>
+    );
+  }
   return (
     <div role="note" className="border-b border-rule bg-paper-3 text-sm text-ink-2">
       <div className="container py-1.5">

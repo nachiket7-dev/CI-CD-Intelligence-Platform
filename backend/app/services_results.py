@@ -74,17 +74,18 @@ def generate_results_report(
     elif db is not None:
         try:
             rec = get_latest_realdata(db)
-            realdata_report = {
-                "dataset_name": rec.dataset_name,
-                "doi": rec.doi,
-                "licence": rec.licence,
-                "total_rows": rec.total_rows,
-                "candidate": rec.candidate,
-                "metrics": rec.metrics,
-                "gate": rec.gate,
-                "available_features": rec.available_features,
-                "missing_contract_features": rec.missing_contract_features,
-            }
+            if rec.total_rows > 500:
+                realdata_report = {
+                    "dataset_name": rec.dataset_name,
+                    "doi": rec.doi,
+                    "licence": rec.licence,
+                    "total_rows": rec.total_rows,
+                    "candidate": rec.candidate,
+                    "metrics": rec.metrics,
+                    "gate": rec.gate,
+                    "available_features": rec.available_features,
+                    "missing_contract_features": rec.missing_contract_features,
+                }
         except NotFound:
             realdata_report = None
 

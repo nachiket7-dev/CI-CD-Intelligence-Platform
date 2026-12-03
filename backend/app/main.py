@@ -2,33 +2,54 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import func, select
 
-from .api import drift, models, runs, sim
+from .api import auth, drift, integrations, jobs, models, runs, sim, webhooks
 from .config import Settings
 from .contract import ContractViolation
 from .db import Database
+from .orm import RepositoryIntegration, Run
 from .schemas import HealthOut, RunCounts
 from .services_data import DomainError, NotFound, counts, scenario_catalog
 from .services_models import active_model
+from .services_scheduler import scheduler_loop
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    db = Database(settings.database_url)
+    settings.models_dir.mkdir(parents=True, exist_ok=True)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        task: asyncio.Task | None = None
+        if settings.enable_scheduler:
+            task = asyncio.create_task(scheduler_loop(db, settings))
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+
     app = FastAPI(
         title="CI/CD Intelligence Platform",
         version="0.1.0",
-        description="Failure-risk prediction for CI runs. All data is synthetic.",
+        description="Failure-risk prediction for CI runs.",
+        lifespan=lifespan,
     )
     app.state.settings = settings
-    app.state.db = Database(settings.database_url)
-    settings.models_dir.mkdir(parents=True, exist_ok=True)
+    app.state.db = db
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
+        allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -47,16 +68,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/health", response_model=HealthOut, tags=["meta"])
     def health() -> HealthOut:
-        with app.state.db.session() as db:
-            model = active_model(db)
+        with app.state.db.session() as session:
+            model = active_model(session, source="github") or active_model(session)
+            has_live = (
+                session.scalar(select(func.count()).select_from(Run).where(Run.source == "github")) or 0
+            ) > 0
+            has_sim = (
+                session.scalar(select(func.count()).select_from(Run).where(Run.source == "simulator")) or 0
+            ) > 0
+            mode = "mixed" if (has_live and has_sim) else ("live" if has_live else "simulator")
+            connected_repos = session.scalar(select(func.count()).select_from(RepositoryIntegration)) or 0
             return HealthOut(
                 status="ok",
+                mode=mode,
+                auth_required=settings.auth_required,
+                connected_repos=connected_repos,
                 active_model=model.version if model else None,
-                runs=RunCounts(**counts(db)),
+                runs=RunCounts(**counts(session)),
                 scenarios=list(scenario_catalog(settings)),
             )
 
-    for router in (runs.router, sim.router, models.router, drift.router):
+    for router in (
+        runs.router,
+        sim.router,
+        models.router,
+        drift.router,
+        auth.router,
+        jobs.router,
+        integrations.router,
+        webhooks.router,
+    ):
         app.include_router(router, prefix="/api")
     return app
 

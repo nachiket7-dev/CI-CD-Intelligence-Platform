@@ -128,7 +128,6 @@ Evaluation reports are compiled from benchmark runs across multi-seed sweeps, he
 
 - The simulator is a noisy logistic model with a few interactions, so logistic regression is a strong baseline and the gate rejects some candidates. That is the gate working. Run `python -m app.cli sweep` to see the pass rate over seeds.
 - Database schema is managed with Alembic migrations and automatically upgrades on app start for SQLite. Generate new revisions with `alembic revision --autogenerate`.
-- Optional extensions built: Data drift view (`/drift`), MLflow tracking, and Docker Compose deployment.
-- Not built yet: authentication, Slack/webhook notifications.
+- Optional extensions built: GitHub Actions webhook & REST sync (`/integrations`), interactive Risk check (`/predict`), Data drift view (`/drift`), MLflow tracking, operator authentication, Slack/Discord/PR-comment alerts, and PostgreSQL + Docker Compose deployment.
 - Top signals describe the model, not proven causes of a failure.
 # CI-CD-Intelligence-Platform

@@ -10,6 +10,7 @@ import { SweepPanel } from "@/components/domain/SweepPanel";
 import { AblationPanel } from "@/components/domain/AblationPanel";
 import { RealDataPanel } from "@/components/domain/RealDataPanel";
 import { DriftPanel } from "@/components/domain/DriftPanel";
+import { RiskCalculator } from "@/components/domain/RiskCalculator";
 import { ThresholdChooser } from "@/components/domain/ThresholdChooser";
 import { Badge, ModelStatusBadge, RunStatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -304,6 +305,19 @@ export function DesignSystemPage() {
               </article>
             </div>
           </div>
+        </Section>
+
+        <Section title="Pre-run risk calculator">
+          <RiskCalculator
+            repos={["acme/web-platform", "stable", "risky-deps"]}
+            onPredict={() => undefined}
+            result={{
+              probability: 0.42,
+              model_version: "v001-hist_gb",
+              signals: SAMPLE.prediction!.signals,
+              features: {},
+            }}
+          />
         </Section>
 
         <Section title="The four data states">

@@ -9,7 +9,18 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -21,8 +32,21 @@ class Run(Base):
     """One CI run, with only what is known when it starts."""
 
     __tablename__ = "runs"
+    __table_args__ = (
+        UniqueConstraint("source", "external_run_id", "run_attempt", name="uq_runs_external_identity"),
+        Index("ix_runs_source_repo_started", "source", "repo", "started_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(
+        String(24), default="simulator", server_default="simulator", index=True
+    )
+    external_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    run_attempt: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    branch: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    html_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
     repo: Mapped[str] = mapped_column(String(80), index=True)
     workflow_name: Mapped[str] = mapped_column(String(80))
     trigger_type: Mapped[str] = mapped_column(String(24))
@@ -32,7 +56,7 @@ class Run(Base):
     touches_dependencies: Mapped[int] = mapped_column(Integer)
     touches_ci_config: Mapped[int] = mapped_column(Integer)
     queue_depth_at_start: Mapped[int] = mapped_column(Integer)
-    started_at: Mapped[datetime] = mapped_column(DateTime, index=True)  # simulated time
+    started_at: Mapped[datetime] = mapped_column(DateTime, index=True)  # simulated or live UTC time
 
     outcome: Mapped[Outcome | None] = relationship(back_populates="run", uselist=False)
     predictions: Mapped[list[Prediction]] = relationship(
@@ -69,9 +93,13 @@ class ModelRecord(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     version: Mapped[str] = mapped_column(String(60), unique=True)
+    source: Mapped[str] = mapped_column(
+        String(24), default="simulator", server_default="simulator", index=True
+    )
     algo: Mapped[str] = mapped_column(String(40))
     seed: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16), index=True)  # candidate|active|rejected|retired
+    alert_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     n_train: Mapped[int] = mapped_column(Integer)
     n_val: Mapped[int] = mapped_column(Integer)
@@ -150,3 +178,52 @@ class RealDataRecord(Base):
     available_features: Mapped[list[str]] = mapped_column(JSON)
     missing_contract_features: Mapped[list[dict[str, str]]] = mapped_column(JSON)
     dropped_columns: Mapped[list[str]] = mapped_column(JSON)
+
+
+class RepositoryIntegration(Base):
+    """Connected CI/CD repository (e.g. GitHub owner/repo) and alert settings."""
+
+    __tablename__ = "repositories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(24), default="github", server_default="github")
+    full_name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    alert_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    slack_webhook_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    discord_webhook_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    post_pr_comment: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class BackgroundJob(Base):
+    """Asynchronous background job tracking for training, sweeps, ablations, and repo sync."""
+
+    __tablename__ = "background_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(24), index=True)  # queued|running|succeeded|failed
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+    result_ref: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AlertDelivery(Base):
+    """Audit log of risk alerts dispatched for high-risk live CI runs."""
+
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), index=True)
+    prediction_id: Mapped[int] = mapped_column(ForeignKey("predictions.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(32))  # slack|discord|github_comment
+    threshold_used: Mapped[float] = mapped_column(Float)
+    probability: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(24))  # sent|failed|skipped
+    detail: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime)

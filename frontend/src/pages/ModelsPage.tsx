@@ -18,6 +18,7 @@ import { Table, TD, TH } from "@/components/ui/Table";
 import { featureLabel, formatDateTime, formatDecimal } from "@/lib/format";
 import {
   useAblationLatest,
+  useAuthSession,
   useModels,
   usePromote,
   useRealDataLatest,
@@ -26,6 +27,7 @@ import {
   useRunSweep,
   useSweepLatest,
   useTrain,
+  useUpdateThreshold,
 } from "@/lib/hooks";
 import type { CandidateKind, Report } from "@/lib/types";
 import { useUrlState } from "@/lib/useUrlState";
@@ -60,10 +62,14 @@ function ReportView({
   report,
   thresholdParam,
   onThresholdChange,
+  onApplyThreshold,
+  isApplyingThreshold,
 }: {
   report: Report;
   thresholdParam: string;
   onThresholdChange: (next: string) => void;
+  onApplyThreshold?: (val: number) => void;
+  isApplyingThreshold?: boolean;
 }) {
   const m = report.model;
   const cand = m.metrics.candidate;
@@ -175,7 +181,10 @@ function ReportView({
           thresholds={report.thresholds}
           precisionTarget={report.precision_target}
           value={currentThreshold}
+          savedThreshold={m.alert_threshold}
           onChange={(val) => onThresholdChange(String(Math.round(val * 100) / 100))}
+          onApplyThreshold={onApplyThreshold}
+          isApplying={isApplyingThreshold}
         />
       </Panel>
       <Panel title="Time-ordered split" description="Training always comes before validation, which comes before the test period.">
@@ -206,8 +215,12 @@ export function ModelsPage() {
   const ablation = useAblationLatest();
   const runAblation = useRunAblation();
   const realdata = useRealDataLatest();
+  const session = useAuthSession();
+  const updateThreshold = useUpdateThreshold();
   const [candidate, setCandidate] = useState<CandidateKind>("hist_gb");
-  const error = train.error ?? promote.error ?? runSweep.error ?? runAblation.error;
+  const canOperate = !session.data?.auth_required || Boolean(session.data?.authenticated);
+  const error =
+    train.error ?? promote.error ?? runSweep.error ?? runAblation.error ?? updateThreshold.error;
 
   return (
     <>
@@ -215,18 +228,20 @@ export function ModelsPage() {
         title="Models"
         description="Train a candidate, compare it with the baselines, and promote it only if it clears the gate."
         actions={
-          <>
-            <SelectField
-              label="Candidate"
-              name="candidate"
-              value={candidate}
-              onChange={(e) => setCandidate(e.target.value as CandidateKind)}
-              options={CANDIDATES}
-            />
-            <Button variant="primary" busy={train.isPending} onClick={() => train.mutate(candidate, { onSuccess: (m) => setSelected(String(m.id)) })}>
-              Train and run gate
-            </Button>
-          </>
+          canOperate ? (
+            <>
+              <SelectField
+                label="Candidate"
+                name="candidate"
+                value={candidate}
+                onChange={(e) => setCandidate(e.target.value as CandidateKind)}
+                options={CANDIDATES}
+              />
+              <Button variant="primary" busy={train.isPending} onClick={() => train.mutate(candidate, { onSuccess: (m) => setSelected(String(m.id)) })}>
+                Train and run gate
+              </Button>
+            </>
+          ) : undefined
         }
       />
       {error && <p role="alert" aria-live="assertive" className="mb-4 text-bad">{error.message}</p>}
@@ -307,6 +322,12 @@ export function ModelsPage() {
                 report={r}
                 thresholdParam={thresholdParam}
                 onThresholdChange={setThresholdParam}
+                onApplyThreshold={
+                  canOperate
+                    ? (val) => updateThreshold.mutate({ id: r.model.id, alert_threshold: val })
+                    : undefined
+                }
+                isApplyingThreshold={updateThreshold.isPending}
               />
             )}
           </DataState>

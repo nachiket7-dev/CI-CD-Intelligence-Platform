@@ -20,21 +20,26 @@ def compute_drift(
     db: Session,
     recent_runs: int = 100,
     model_id: int | None = None,
+    source: str | None = None,
 ) -> DriftReportOut:
     """Compute PSI, KS test and category share drift comparing training window to recent live runs."""
     model: ModelRecord | None
     if model_id is not None:
         model = get_model(db, model_id)
     else:
-        model = active_model(db)
+        model = active_model(db, source=source)
         if model is None:
-            model = db.scalar(select(ModelRecord).order_by(ModelRecord.id.desc()))
+            stmt = select(ModelRecord).order_by(ModelRecord.id.desc())
+            if source is not None:
+                stmt = stmt.where(ModelRecord.source == source)
+            model = db.scalar(stmt)
 
     if model is None:
         raise NotFound(
             "No trained model found. Train a model first to establish the reference training window."
         )
 
+    effective_source = source or model.source
     windows = model.report.get("windows", {})
     train_win = windows.get("train")
     if not train_win or "from" not in train_win or "to" not in train_win:
@@ -43,7 +48,9 @@ def compute_drift(
     train_from = pd.to_datetime(train_win["from"])
     train_to = pd.to_datetime(train_win["to"])
 
-    run_rows = db.scalars(select(Run).order_by(Run.started_at, Run.id)).all()
+    run_rows = db.scalars(
+        select(Run).where(Run.source == effective_source).order_by(Run.started_at, Run.id)
+    ).all()
     if not run_rows:
         raise NotFound("No runs found in database.")
 
@@ -70,7 +77,7 @@ def compute_drift(
     if len(live_df) > recent_runs:
         live_df = live_df.tail(recent_runs)
 
-    finished = finished_runs_frame(db)
+    finished = finished_runs_frame(db, source=effective_source)
     ref_feats = build_features(ref_df, finished)
     live_feats = build_features(live_df, finished)
 

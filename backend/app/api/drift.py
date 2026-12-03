@@ -20,6 +20,7 @@ def get_drift(
     db: DB,
     recent_runs: Annotated[int, Query(ge=5, le=500)] = 100,
     model_id: Annotated[int | None, Query()] = None,
+    source: Annotated[str | None, Query()] = None,
 ) -> DriftReportOut:
     """Compare the active model's training window distribution to recent live runs."""
-    return compute_drift(db, recent_runs=recent_runs, model_id=model_id)
+    return compute_drift(db, recent_runs=recent_runs, model_id=model_id, source=source)

@@ -11,6 +11,7 @@ from ..orm import Outcome, Prediction, Run
 from ..schemas import OutcomeRequest, RunCounts, RunDetailOut, RunListOut, RunStatus
 from ..services_data import counts, finish_from_simulator, get_run, record_outcome
 from ..services_models import predict_for_run
+from .auth import OperatorDep
 from .deps import SettingsDep
 from .serializers import run_detail, run_out
 
@@ -32,6 +33,7 @@ def list_runs(
     db: DB,
     status: RunStatus | None = None,
     repo: str | None = None,
+    source: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> RunListOut:
@@ -43,6 +45,8 @@ def list_runs(
         .limit(limit)
         .offset(offset)
     )
+    if source:
+        stmt = stmt.where(Run.source == source)
     if repo:
         stmt = stmt.where(Run.repo == repo)
     if status == "pending":
@@ -51,9 +55,14 @@ def list_runs(
         stmt = stmt.where(Outcome.failed.is_(True))
     elif status == "passed":
         stmt = stmt.where(Outcome.failed.is_(False))
-    repos = sorted(db.scalars(select(Run.repo).distinct()).all())
+    repo_stmt = select(Run.repo).distinct()
+    if source:
+        repo_stmt = repo_stmt.where(Run.source == source)
+    repos = sorted(db.scalars(repo_stmt).all())
     return RunListOut(
-        items=[run_out(r) for r in db.scalars(stmt).all()], counts=RunCounts(**counts(db, repo)), repos=repos
+        items=[run_out(r) for r in db.scalars(stmt).all()],
+        counts=RunCounts(**counts(db, repo, source=source)),
+        repos=repos,
     )
 
 
@@ -63,19 +72,19 @@ def read_run(run_id: int, db: DB) -> RunDetailOut:
 
 
 @router.post("/{run_id}/predict", response_model=RunDetailOut)
-def score_run(run_id: int, db: DB, settings: SettingsDep) -> RunDetailOut:
+def score_run(run_id: int, db: DB, settings: SettingsDep, _: OperatorDep) -> RunDetailOut:
     predict_for_run(db, settings, _load(db, run_id))
     return run_detail(_load(db, run_id))
 
 
 @router.post("/{run_id}/outcome", response_model=RunDetailOut)
-def post_outcome(run_id: int, body: OutcomeRequest, db: DB) -> RunDetailOut:
+def post_outcome(run_id: int, body: OutcomeRequest, db: DB, _: OperatorDep) -> RunDetailOut:
     record_outcome(db, _load(db, run_id), body.failed, body.duration_s)
     return run_detail(_load(db, run_id))
 
 
 @router.post("/{run_id}/finish", response_model=RunDetailOut)
-def finish_run(run_id: int, db: DB) -> RunDetailOut:
+def finish_run(run_id: int, db: DB, _: OperatorDep) -> RunDetailOut:
     """Demo helper: reveal the simulator's hidden result for a pending run and record it."""
     finish_from_simulator(db, _load(db, run_id))
     return run_detail(_load(db, run_id))

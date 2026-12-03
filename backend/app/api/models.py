@@ -17,13 +17,15 @@ from ..schemas import (
     ReportOut,
     SweepOut,
     SweepRequest,
+    ThresholdUpdateRequest,
     TrackerOut,
     TrainRequest,
 )
 from ..services_ablation import create_ablation, get_latest_ablation
 from ..services_data import NotFound
-from ..services_models import get_model, predict_payload, promote, tracker, train
+from ..services_models import get_model, predict_payload, promote, set_model_threshold, tracker, train
 from ..services_sweep import create_sweep, get_latest_sweep
+from .auth import OperatorDep, rate_limit_predict
 from .deps import SettingsDep
 from .serializers import ablation_out, model_out, realdata_out, report_out, sweep_out
 
@@ -32,25 +34,36 @@ DB = Annotated[Session, Depends(get_session)]
 
 
 @router.get("/models", response_model=list[ModelOut])
-def list_models(db: DB) -> list[ModelOut]:
-    rows = db.scalars(select(ModelRecord).order_by(ModelRecord.id.desc())).all()
+def list_models(db: DB, source: str | None = None) -> list[ModelOut]:
+    stmt = select(ModelRecord).order_by(ModelRecord.id.desc())
+    if source is not None:
+        stmt = stmt.where(ModelRecord.source == source)
+    rows = db.scalars(stmt).all()
     return [model_out(r) for r in rows]
 
 
 @router.post("/models/train", response_model=ModelOut)
-def train_model(body: TrainRequest, db: DB, settings: SettingsDep) -> ModelOut:
+def train_model(body: TrainRequest, db: DB, settings: SettingsDep, _: OperatorDep) -> ModelOut:
     """Train the baselines and a candidate, then run the promotion gate. Weak candidates are rejected."""
-    return model_out(train(db, settings, body.candidate, body.seed))
+    return model_out(train(db, settings, body.candidate, body.seed, source=body.source))
 
 
 @router.post("/models/{model_id}/promote", response_model=ModelOut)
-def promote_model(model_id: int, db: DB) -> ModelOut:
+def promote_model(model_id: int, db: DB, _: OperatorDep) -> ModelOut:
     return model_out(promote(db, get_model(db, model_id)))
 
 
+@router.patch("/models/{model_id}/threshold", response_model=ModelOut)
+def update_model_threshold(model_id: int, body: ThresholdUpdateRequest, db: DB, _: OperatorDep) -> ModelOut:
+    return model_out(set_model_threshold(db, get_model(db, model_id), body.alert_threshold))
+
+
 @router.get("/reports/latest", response_model=ReportOut)
-def latest_report(db: DB) -> ReportOut:
-    record = db.scalars(select(ModelRecord).order_by(ModelRecord.id.desc())).first()
+def latest_report(db: DB, source: str | None = None) -> ReportOut:
+    stmt = select(ModelRecord).order_by(ModelRecord.id.desc())
+    if source is not None:
+        stmt = stmt.where(ModelRecord.source == source)
+    record = db.scalars(stmt).first()
     if record is None:
         raise NotFound("No evaluation report yet. Train a model first.")
     return report_out(record)
@@ -71,6 +84,7 @@ def run_ablation_report(
     body: AblationIn,
     db: DB,
     settings: SettingsDep,
+    _: OperatorDep,
 ) -> AblationOut:
     return ablation_out(
         create_ablation(
@@ -84,7 +98,7 @@ def run_ablation_report(
 
 
 @router.post("/reports/sweep", response_model=SweepOut)
-def run_sweep_report(body: SweepRequest, db: DB, settings: SettingsDep) -> SweepOut:
+def run_sweep_report(body: SweepRequest, db: DB, settings: SettingsDep, _: OperatorDep) -> SweepOut:
     return sweep_out(
         create_sweep(
             db,
@@ -108,11 +122,16 @@ def model_report(model_id: int, db: DB) -> ReportOut:
 
 
 @router.get("/tracker", response_model=TrackerOut)
-def prediction_tracker(db: DB) -> dict[str, Any]:
-    return tracker(db)
+def prediction_tracker(db: DB, source: str | None = None) -> dict[str, Any]:
+    return tracker(db, source=source)
 
 
-@router.post("/predict")
-def predict(db: DB, payload: Annotated[dict[str, Any], Body()], settings: SettingsDep) -> dict[str, Any]:
+@router.post("/predict", dependencies=[Depends(rate_limit_predict)])
+def predict(
+    db: DB,
+    payload: Annotated[dict[str, Any], Body()],
+    settings: SettingsDep,
+    source: str | None = None,
+) -> dict[str, Any]:
     """Score an ad-hoc run from pre-run fields. Post-run fields are rejected."""
-    return predict_payload(db, settings, payload)
+    return predict_payload(db, settings, payload, source=source)

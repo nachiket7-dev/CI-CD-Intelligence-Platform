@@ -121,6 +121,44 @@ def results_cli(args: argparse.Namespace) -> None:
         print(f"Successfully generated {target_str}.")
 
 
+def sync_github_cli(args: argparse.Namespace) -> None:
+    from sqlalchemy import select
+
+    from .clock import utcnow
+    from .integrations.github import sync_repository_runs
+    from .orm import RepositoryIntegration
+
+    settings = Settings.from_env()
+    db = Database(settings.database_url)
+    with db.session() as session:
+        repo = session.scalar(
+            select(RepositoryIntegration).where(RepositoryIntegration.full_name == args.repo)
+        )
+        if repo is None:
+            repo = RepositoryIntegration(
+                provider="github",
+                full_name=args.repo,
+                enabled=True,
+                alert_threshold=0.5,
+                created_at=utcnow(),
+            )
+            session.add(repo)
+            session.commit()
+            session.refresh(repo)
+
+        summary = sync_repository_runs(session, settings, repo, limit=args.limit)
+        print(
+            f"Synced {args.repo}: {summary['synced']} new, "
+            f"{summary['skipped']} skipped ({summary['total_fetched']} fetched)."
+        )
+        if args.train:
+            record = train(session, settings, args.candidate, args.seed, source="github")
+            print(f"Trained {record.version} (github): {record.status}. {record.gate['reason']}")
+            if record.status == "candidate":
+                promote(session, record)
+                print(f"Promoted {record.version} as active github model.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -146,6 +184,13 @@ def main() -> None:
     p.add_argument("--max-rows", type=int, default=None, help="maximum rows to load")
     p.add_argument("--seed", type=int, default=42)
     p.set_defaults(func=realdata_cli)
+    p = sub.add_parser("sync-github", help="sync real GitHub Actions runs for owner/repo")
+    p.add_argument("repo", help="GitHub repository in owner/repo format")
+    p.add_argument("--limit", type=int, default=300, help="maximum runs to fetch")
+    p.add_argument("--train", action="store_true", help="train and promote a model after syncing")
+    p.add_argument("--candidate", choices=CANDIDATE_KINDS, default="hist_gb")
+    p.add_argument("--seed", type=int, default=42)
+    p.set_defaults(func=sync_github_cli)
     args = parser.parse_args()
     args.func(args)
 

@@ -62,14 +62,20 @@ interface ThresholdChooserProps {
   thresholds: ThresholdRow[];
   precisionTarget: number;
   value: number;
+  savedThreshold?: number | null;
   onChange: (value: number) => void;
+  onApplyThreshold?: (value: number) => void;
+  isApplying?: boolean;
 }
 
 export function ThresholdChooser({
   thresholds,
   precisionTarget,
   value,
+  savedThreshold = null,
   onChange,
+  onApplyThreshold,
+  isApplying = false,
 }: ThresholdChooserProps) {
   const sortedThresholds = [...(thresholds ?? [])].sort((a, b) => a.threshold - b.threshold);
   const minThreshold = sortedThresholds[0]?.threshold ?? 0.05;
@@ -158,6 +164,18 @@ export function ThresholdChooser({
               }}
               className="num h-9 w-24 rounded-pill border border-rule-2 bg-paper px-2.5 text-right font-outlier text-ink pointer-coarse:h-11"
             />
+            {onApplyThreshold && (
+              <Button
+                type="button"
+                variant="secondary"
+                busy={isApplying}
+                onClick={() => onApplyThreshold(Math.round(value * 100) / 100)}
+              >
+                {savedThreshold !== null && Math.abs(savedThreshold - value) < 0.005
+                  ? "Alert threshold saved"
+                  : "Apply alert threshold"}
+              </Button>
+            )}
           </div>
         </div>
 

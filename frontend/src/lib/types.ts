@@ -16,6 +16,12 @@ export interface RunCounts {
 
 export interface Run {
   id: number;
+  source?: string;
+  external_run_id?: string | null;
+  run_attempt?: number;
+  commit_sha?: string | null;
+  branch?: string | null;
+  html_url?: string | null;
   repo: string;
   workflow_name: string;
   trigger_type: string;
@@ -94,9 +100,11 @@ export interface GateCheck {
 export interface Model {
   id: number;
   version: string;
+  source?: string;
   algo: string;
   seed: number;
   status: ModelStatus;
+  alert_threshold?: number | null;
   created_at: string;
   n_train: number;
   n_val: number;
@@ -134,6 +142,9 @@ export interface Tracker {
 
 export interface Health {
   status: "ok";
+  mode?: "live" | "mixed" | "simulator";
+  auth_required?: boolean;
+  connected_repos?: number;
   active_model: string | null;
   runs: RunCounts;
   scenarios: string[];
@@ -142,6 +153,7 @@ export interface Health {
 export interface RunsQuery {
   status?: RunStatus;
   repo?: string;
+  source?: string;
   limit?: number;
   offset?: number;
 }
@@ -298,4 +310,73 @@ export interface DriftReport {
   overall_status: DriftStatus;
   numeric_features: NumericDriftRow[];
   categorical_features: CategoricalDriftRow[];
+}
+
+export interface RepositoryIntegration {
+  id: number;
+  provider: string;
+  full_name: string;
+  enabled: boolean;
+  alert_threshold: number | null;
+  has_slack_webhook: boolean;
+  has_discord_webhook: boolean;
+  post_pr_comment: boolean;
+  last_synced_at: string | null;
+  created_at: string;
+}
+
+export interface RepositoryCreateRequest {
+  full_name: string;
+  alert_threshold?: number | null;
+  slack_webhook_url?: string | null;
+  discord_webhook_url?: string | null;
+  post_pr_comment?: boolean;
+}
+
+export interface AlertDelivery {
+  id: number;
+  run_id: number;
+  prediction_id: number;
+  channel: string;
+  threshold_used: number;
+  probability: number;
+  status: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface BackgroundJob {
+  id: number;
+  kind: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+  payload: Record<string, unknown>;
+  result_ref?: Record<string, unknown> | null;
+  error?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface AuthSession {
+  auth_required: boolean;
+  authenticated: boolean;
+}
+
+export interface AdHocPredictRequest {
+  repo: string;
+  workflow_name: string;
+  trigger_type: string;
+  author: string;
+  files_changed: number;
+  lines_changed: number;
+  touches_dependencies: number;
+  touches_ci_config: number;
+  queue_depth_at_start: number;
+}
+
+export interface AdHocPredictResponse {
+  probability: number;
+  model_version: string;
+  signals: Signal[];
+  features: Record<string, number | string>;
 }

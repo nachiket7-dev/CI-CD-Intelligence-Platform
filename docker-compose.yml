@@ -1,15 +1,44 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=ci_intel
+      - POSTGRES_PASSWORD=ci_intel
+      - POSTGRES_DB=ci_intel
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ci_intel -d ci_intel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      - CI_INTEL_DATABASE_URL=sqlite:////app/data/ci_intel.db
+      - CI_INTEL_DATABASE_URL=postgresql+psycopg://ci_intel:ci_intel@postgres:5432/ci_intel
+      - CI_INTEL_MODELS_DIR=/app/data/models
       - CI_INTEL_CORS_ORIGINS=http://localhost:5173,http://localhost:8000,http://localhost:80,http://localhost
+      - CI_INTEL_AUTH_REQUIRED=${CI_INTEL_AUTH_REQUIRED:-true}
+      - CI_INTEL_ADMIN_TOKEN=${CI_INTEL_ADMIN_TOKEN:-change-me-in-production}
+      - CI_INTEL_GITHUB_TOKEN=${CI_INTEL_GITHUB_TOKEN:-}
+      - CI_INTEL_GITHUB_WEBHOOK_SECRET=${CI_INTEL_GITHUB_WEBHOOK_SECRET:-}
+      - CI_INTEL_PUBLIC_BASE_URL=${CI_INTEL_PUBLIC_BASE_URL:-http://localhost:5173}
+      - CI_INTEL_ENABLE_SCHEDULER=${CI_INTEL_ENABLE_SCHEDULER:-false}
     volumes:
       - backend_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   frontend:
     build:
@@ -18,7 +47,9 @@ services:
     ports:
       - "5173:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
+  postgres_data:
   backend_data:
