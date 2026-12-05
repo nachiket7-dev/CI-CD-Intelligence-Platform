@@ -19,6 +19,7 @@ import { featureLabel, formatDateTime, formatDecimal } from "@/lib/format";
 import {
   useAblationLatest,
   useAuthSession,
+  useHealth,
   useModels,
   usePromote,
   useRealDataLatest,
@@ -204,7 +205,12 @@ function ReportView({
 }
 
 export function ModelsPage() {
-  const models = useModels();
+  const health = useHealth();
+  const defaultSource = health.data?.mode === "live" ? "github" : "simulator";
+  const [sourceParam, setSourceParam] = useUrlState("source", "");
+  const source = sourceParam || defaultSource;
+
+  const models = useModels(source);
   const [selected, setSelected] = useUrlState("model", "");
   const [thresholdParam, setThresholdParam] = useUrlState("threshold", "");
   const report = useReport(selected ? Number(selected) : undefined);
@@ -228,20 +234,44 @@ export function ModelsPage() {
         title="Models"
         description="Train a candidate, compare it with the baselines, and promote it only if it clears the gate."
         actions={
-          canOperate ? (
-            <>
-              <SelectField
-                label="Candidate"
-                name="candidate"
-                value={candidate}
-                onChange={(e) => setCandidate(e.target.value as CandidateKind)}
-                options={CANDIDATES}
-              />
-              <Button variant="primary" busy={train.isPending} onClick={() => train.mutate(candidate, { onSuccess: (m) => setSelected(String(m.id)) })}>
-                Train and run gate
-              </Button>
-            </>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-3">
+            <SelectField
+              label="Source"
+              name="model-source"
+              value={source}
+              onChange={(e) => {
+                setSourceParam(e.target.value);
+                if (selected) setSelected("");
+              }}
+              options={[
+                { value: "github", label: "GitHub Actions" },
+                { value: "simulator", label: "Sandbox simulator" },
+              ]}
+            />
+            {canOperate && (
+              <>
+                <SelectField
+                  label="Candidate"
+                  name="candidate"
+                  value={candidate}
+                  onChange={(e) => setCandidate(e.target.value as CandidateKind)}
+                  options={CANDIDATES}
+                />
+                <Button
+                  variant="primary"
+                  busy={train.isPending}
+                  onClick={() =>
+                    train.mutate(
+                      { candidate, source },
+                      { onSuccess: (m) => setSelected(String(m.id)) },
+                    )
+                  }
+                >
+                  Train and run gate
+                </Button>
+              </>
+            )}
+          </div>
         }
       />
       {error && <p role="alert" aria-live="assertive" className="mb-4 text-bad">{error.message}</p>}

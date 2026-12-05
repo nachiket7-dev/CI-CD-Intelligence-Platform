@@ -62,7 +62,7 @@ export function IntegrationsPage() {
         onSyncRepo={(id) => {
           setSyncingRepoId(id);
           syncRepo.mutate(
-            { id, limit: 200 },
+            { id, limit: 400 },
             {
               onSuccess: (createdJob) => {
                 setActiveJobId(createdJob.id);
