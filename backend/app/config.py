@@ -36,6 +36,7 @@ class Settings:
     enable_scheduler: bool = False
     scheduler_interval_s: int = 300
     predict_rate_limit_per_min: int = 30
+    static_dir: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -72,4 +73,5 @@ class Settings:
             predict_rate_limit_per_min=int(
                 os.getenv("CI_INTEL_PREDICT_RATE_LIMIT_PER_MIN", d.predict_rate_limit_per_min)
             ),
+            static_dir=Path(os.getenv("CI_INTEL_STATIC_DIR")) if os.getenv("CI_INTEL_STATIC_DIR") else None,
         )

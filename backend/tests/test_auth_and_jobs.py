@@ -98,3 +98,24 @@ def test_threshold_persistence_and_background_job(client) -> None:
         time.sleep(0.05)
     assert rec.status == "succeeded"
     assert rec.result_ref == {"ok": True}
+
+
+def test_spa_static_serving_and_postgres_url_normalization(tmp_path) -> None:
+    from app.db import normalize_database_url
+
+    assert normalize_database_url("postgres://u:p@host/db") == "postgresql+psycopg://u:p@host/db"
+    assert normalize_database_url("postgresql://u:p@host/db") == "postgresql+psycopg://u:p@host/db"
+
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html><body>CI Intel SPA</body></html>", encoding="utf-8")
+
+    settings = Settings(database_url="sqlite://", models_dir=tmp_path / "models", static_dir=static_dir)
+    with TestClient(create_app(settings)) as client:
+        root_res = client.get("/")
+        assert root_res.status_code == 200
+        assert "CI Intel SPA" in root_res.text
+        spa_res = client.get("/integrations")
+        assert spa_res.status_code == 200
+        assert "CI Intel SPA" in spa_res.text
+        assert client.get("/api/health").status_code == 200

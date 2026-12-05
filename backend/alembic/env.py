@@ -5,6 +5,7 @@ from sqlalchemy.engine import Engine
 
 from alembic import context
 from app.config import Settings
+from app.db import normalize_database_url
 from app.orm import Base
 
 # this is the Alembic Config object, which provides
@@ -21,8 +22,8 @@ target_metadata = Base.metadata
 def get_url() -> str:
     url = config.get_main_option("sqlalchemy.url")
     if not url or url.startswith("driver://"):
-        return Settings.from_env().database_url
-    return url
+        return normalize_database_url(Settings.from_env().database_url)
+    return normalize_database_url(url)
 
 
 def run_migrations_offline() -> None:
