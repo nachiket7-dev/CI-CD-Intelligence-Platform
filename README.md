@@ -2,11 +2,13 @@
 
 Estimate how likely a CI run is to fail **before it finishes**, and show why.
 
-A seeded simulator produces CI runs. A model trained only on information known when a run starts scores its failure risk. A promotion gate decides whether a model may serve. A dashboard shows each score, the signals behind it, and later how it compared with what happened.
+**Live demo:** [https://ci-cd-intelligence.onrender.com](https://ci-cd-intelligence.onrender.com) — synced with live GitHub Actions workflow runs (`fastapi/fastapi`, `pallets/flask`) and real-time webhook scoring, with a rate-limited **Risk check** (`/predict`) open to visitors and mutating controls guarded by operator authentication.
 
-> **Synthetic data.** Everything here comes from a simulator. Results show that the pipeline works, not that it generalises to real repositories. The UI says so on every screen.
+A model trained strictly on pre-run metadata (commit churn, changed dependency/CI files, rolling workflow & author failure rates, queue depth) scores incoming CI runs before they finish. A promotion gate decides whether a candidate model may serve. A dashboard shows each score, its occlusion signals, drift monitoring, and later how predictions compared with reality. A seeded simulator sandbox is also included for reproducible multi-seed benchmarks and leakage testing.
 
-Free tools only and local-first: Python, SQLite, scikit-learn, React.
+> **Data provenance:** Live views display real synced GitHub Actions runs (`source=github`); sandbox and benchmark reports in `docs/RESULTS.md` use synthetic simulator runs (`source=simulator`). Both are strictly isolated and labelled in the UI.
+
+Free tools only: Python, FastAPI, PostgreSQL / SQLite, scikit-learn, React, Tailwind CSS v4.
 
 ## Quick start
 
@@ -70,6 +72,10 @@ Try it: open **Runs**, filter to Running, open a run, choose **Score this run**,
 | `POST /api/models/{id}/promote` | Make a gate-passing candidate the active model |
 | `GET /api/reports/latest` | Evaluation report: metrics, curves, thresholds, importances |
 | `GET /api/tracker` | Prediction against reality |
+| `POST /api/webhooks/github` | Signed (`X-Hub-Signature-256`) GitHub `workflow_run` ingestion & live scoring |
+| `GET/POST /api/integrations/github/repos` | Register repositories, alert thresholds, and Slack/Discord/PR comment channels |
+| `POST /api/integrations/github/repos/{id}/sync` | Backfill historical GitHub Actions workflow runs in a background job |
+| `GET /api/drift` | PSI and Kolmogorov-Smirnov drift comparison against the training window |
 
 ## Building the UI further with other coding tools
 
@@ -82,18 +88,19 @@ The UI follows [Hallmark](https://github.com/Nutlope/hallmark), a design skill f
 - `npm run slop` runs Hallmark's design linter and fails on generic, generated-looking patterns.
 - `docs/UI_BRIEFS.md` has ready-to-paste prompts for common next steps.
 
-## Docker Compose
+## Deployment (Docker Compose & Render)
 
-Run the whole stack (FastAPI backend and static frontend build served via Nginx) with a single command:
+Run the full PostgreSQL + FastAPI + Nginx stack locally with:
 
 ```bash
+cp .env.example .env
 docker compose up --build
 ```
 
 - Frontend: http://localhost:5173
 - Backend API: http://localhost:8000 (docs at `/docs`)
 
-Everything still runs locally without Docker, and CI does not require Docker.
+Or deploy directly to Render using the 1-click blueprint in [render.yaml](render.yaml) and [Dockerfile.render](Dockerfile.render). Everything still runs locally with SQLite without Docker, and CI does not require Docker.
 
 ## Optional MLflow Tracking
 
