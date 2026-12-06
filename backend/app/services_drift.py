@@ -12,7 +12,7 @@ from .ml.drift import calculate_ks, calculate_psi, category_shares, classify_psi
 from .ml.features import build_features
 from .orm import ModelRecord, Run
 from .schemas import CategoricalDriftRow, CategoryShare, DriftReportOut, NumericDriftRow
-from .services_data import NotFound, finished_runs_frame
+from .services_data import NotFound, ensure_public_workspace, finished_runs_frame
 from .services_models import active_model, get_model
 
 
@@ -21,15 +21,19 @@ def compute_drift(
     recent_runs: int = 100,
     model_id: int | None = None,
     source: str | None = None,
+    workspace_id: int | None = None,
 ) -> DriftReportOut:
     """Compute PSI, KS test and category share drift comparing training window to recent live runs."""
+    ws_id = workspace_id if workspace_id is not None else ensure_public_workspace(db).id
     model: ModelRecord | None
     if model_id is not None:
-        model = get_model(db, model_id)
+        model = get_model(db, model_id, workspace_id=ws_id)
     else:
-        model = active_model(db, source=source)
+        model = active_model(db, source=source, workspace_id=ws_id)
         if model is None:
-            stmt = select(ModelRecord).order_by(ModelRecord.id.desc())
+            stmt = (
+                select(ModelRecord).where(ModelRecord.workspace_id == ws_id).order_by(ModelRecord.id.desc())
+            )
             if source is not None:
                 stmt = stmt.where(ModelRecord.source == source)
             model = db.scalar(stmt)
@@ -49,7 +53,9 @@ def compute_drift(
     train_to = pd.to_datetime(train_win["to"])
 
     run_rows = db.scalars(
-        select(Run).where(Run.source == effective_source).order_by(Run.started_at, Run.id)
+        select(Run)
+        .where(Run.workspace_id == ws_id, Run.source == effective_source)
+        .order_by(Run.started_at, Run.id)
     ).all()
     if not run_rows:
         raise NotFound("No runs found in database.")
@@ -77,7 +83,7 @@ def compute_drift(
     if len(live_df) > recent_runs:
         live_df = live_df.tail(recent_runs)
 
-    finished = finished_runs_frame(db, source=effective_source)
+    finished = finished_runs_frame(db, source=effective_source, workspace_id=ws_id)
     ref_feats = build_features(ref_df, finished)
     live_feats = build_features(live_df, finished)
 

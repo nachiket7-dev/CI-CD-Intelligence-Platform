@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { App } from "@/App";
 import { RiskCell } from "@/components/domain/RiskCell";
 import { SweepPanel, SweepTable } from "@/components/domain/SweepPanel";
 import { AblationPanel, AblationTable } from "@/components/domain/AblationPanel";
@@ -12,9 +13,19 @@ import { IntegrationPanel } from "@/components/domain/IntegrationPanel";
 import { RiskCalculator } from "@/components/domain/RiskCalculator";
 import { findTargetThreshold, interpolateMetrics, ThresholdChooser } from "@/components/domain/ThresholdChooser";
 import { SyntheticBanner } from "@/components/domain/SyntheticBanner";
+import { WorkspaceModelSwitch } from "@/components/domain/WorkspaceModelSwitch";
 import { DataState } from "@/components/ui/DataState";
-import { formatEffect, formatFeatureValue, formatPercent, formatSpread, parseServerDate } from "@/lib/format";
-import { SAMPLE_ABLATION, SAMPLE_DRIFT_REPORT, SAMPLE_REALDATA_REPORT, SAMPLE_REPORT, SAMPLE_SWEEP } from "@/lib/mocks";
+import { api, ApiError } from "@/lib/api";
+import { formatEffect, formatFeatureValue, formatPercent, formatSpread, parseServerDate, triggerLabel } from "@/lib/format";
+import {
+  SAMPLE_ABLATION,
+  SAMPLE_AVAILABLE_GITHUB_REPOS,
+  SAMPLE_DRIFT_REPORT,
+  SAMPLE_REALDATA_REPORT,
+  SAMPLE_REPORT,
+  SAMPLE_SWEEP,
+  SAMPLE_WORKSPACE,
+} from "@/lib/mocks";
 import { riskBand } from "@/lib/risk";
 
 function Harness({ fn, isEmpty }: { fn: () => Promise<string[]>; isEmpty?: (d: string[]) => boolean }) {
@@ -26,16 +37,54 @@ function Harness({ fn, isEmpty }: { fn: () => Promise<string[]>; isEmpty?: (d: s
   );
 }
 
-const wrap = (ui: React.ReactNode) => (
+const wrap = (ui: React.ReactNode, initialEntries = ["/"]) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter>{ui}</MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
   </QueryClientProvider>
 );
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("synthetic data label", () => {
   it("is always on screen", () => {
     render(<SyntheticBanner />);
     expect(screen.getByRole("note")).toHaveTextContent(/synthetic data/i);
+  });
+
+  it("describes mixed mode accurately", () => {
+    render(<SyntheticBanner mode="mixed" />);
+    expect(screen.getByRole("note")).toHaveTextContent(/mixed environment/i);
+  });
+
+  it("describes live mode with connected repo count", () => {
+    render(<SyntheticBanner mode="live" connectedRepos={2} />);
+    expect(screen.getByRole("note")).toHaveTextContent(/2 connected repositories/i);
+  });
+});
+
+describe("api error handling", () => {
+  it("falls back to plain-text response body when JSON parsing fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("Internal Server Error", {
+          status: 500,
+          statusText: "",
+          headers: { "Content-Type": "text/plain" },
+        }),
+      ),
+    );
+    await expect(api.health()).rejects.toThrowError(new ApiError(500, "Internal Server Error"));
+  });
+
+  it("never leaves error message empty when body and statusText are empty", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("", { status: 502, statusText: "" })),
+    );
+    await expect(api.health()).rejects.toThrowError(new ApiError(502, "Request failed (502)"));
   });
 });
 
@@ -79,11 +128,14 @@ describe("formatting", () => {
     expect(formatEffect(0.123)).toBe("+12.3 pts");
     expect(formatEffect(-0.02)).toBe("-2.0 pts");
   });
-  it("formats percentages and feature values for people", () => {
+  it("formats percentages, triggers and feature values for people", () => {
     expect(formatPercent(0.256)).toBe("26%");
     expect(formatFeatureValue("touches_dependencies", 1)).toBe("Yes");
+    expect(formatFeatureValue("touches_tests", 1)).toBe("Yes");
+    expect(formatFeatureValue("docs_only", 0)).toBe("No");
     expect(formatFeatureValue("day_of_week", 2)).toBe("Wednesday");
     expect(formatFeatureValue("hours_since_last_failure", 168)).toBe("over a week");
+    expect(triggerLabel("pull_request_target")).toBe("pull request target");
   });
   it("bands match the backend tracker", () => {
     expect(riskBand(0.19).band).toBe("low");
@@ -205,9 +257,9 @@ describe("RealDataPanel", () => {
     render(<RealDataTable report={SAMPLE_REALDATA_REPORT} />);
     expect(screen.getByText(/Dataset limits and unbuildable features/i)).toBeInTheDocument();
     expect(screen.getByText(/They are not imputed or filled with zeros/i)).toBeInTheDocument();
-    expect(screen.getByText("touches_dependencies")).toBeInTheDocument();
-    expect(screen.getByText("touches_ci_config")).toBeInTheDocument();
-    expect(screen.getByText("queue_depth_at_start")).toBeInTheDocument();
+    expect(screen.getByText("Changes dependencies")).toBeInTheDocument();
+    expect(screen.getByText("Changes CI config")).toBeInTheDocument();
+    expect(screen.getByText("Queue depth at start")).toBeInTheDocument();
   });
 
   it("renders scores table and gate checks", () => {
@@ -215,7 +267,7 @@ describe("RealDataPanel", () => {
     expect(screen.getByText("Majority-class baseline")).toBeInTheDocument();
     expect(screen.getByText("Logistic regression baseline")).toBeInTheDocument();
     expect(screen.getByText("Candidate (hist_gb)")).toBeInTheDocument();
-    expect(screen.getByText("beats_baseline_pr_auc")).toBeInTheDocument();
+    expect(screen.getByText("Beats the best baseline on PR-AUC")).toBeInTheDocument();
   });
 
   it("draws empty state when no report is available", () => {
@@ -228,7 +280,7 @@ describe("RealDataPanel", () => {
 describe("DriftPanel", () => {
   it("renders numeric drift table sorted by PSI with status and recommendations", () => {
     render(<DriftTable report={SAMPLE_DRIFT_REPORT} />);
-    expect(screen.getByText("Queue depth at start")).toBeInTheDocument();
+    expect(screen.getAllByText("Queue depth at start").length).toBeGreaterThan(0);
     expect(screen.getByText("0.428")).toBeInTheDocument();
     expect(screen.getByText("0.612")).toBeInTheDocument();
     expect(
@@ -247,7 +299,13 @@ describe("DriftPanel", () => {
   });
 
   it("draws empty state with action buttons when no live runs exist", () => {
-    render(<DriftPanel report={null} />);
+    render(
+      <DriftPanel
+        report={null}
+        onSimulateLive={() => undefined}
+        onSimulateDrift={() => undefined}
+      />,
+    );
     expect(screen.getByText("No live runs to compare")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add live runs" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Simulate drift" })).toBeInTheDocument();
@@ -293,30 +351,36 @@ describe("IntegrationPanel & RiskCalculator", () => {
     } as never;
 
     render(
-      <IntegrationPanel
-        reposQuery={reposQuery}
-        alertsQuery={alertsQuery}
-        canEdit={true}
-        onAddRepo={() => undefined}
-        onSyncRepo={() => undefined}
-        onDeleteRepo={() => undefined}
-      />,
+      wrap(
+        <IntegrationPanel
+          reposQuery={reposQuery}
+          alertsQuery={alertsQuery}
+          canEdit={true}
+          onAddRepo={() => undefined}
+          onSyncRepo={() => undefined}
+          onDeleteRepo={() => undefined}
+        />,
+      ),
     );
     expect(screen.getAllByText("acme/web-platform").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Slack").length).toBeGreaterThan(0);
     expect(screen.getAllByText("PR comment").length).toBeGreaterThan(0);
-    expect(screen.getByText("#29")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "#29" })).toHaveAttribute("href", "/runs/29");
     expect(screen.getByText("sent")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
   });
 
-  it("renders RiskCalculator estimated risk and signals", () => {
+  it("renders RiskCalculator estimated risk, threshold verdict, signals, and presets", () => {
+    const onPredict = vi.fn();
     render(
       <RiskCalculator
         repos={["acme/web-platform"]}
-        onPredict={() => undefined}
+        alertThreshold={0.45}
+        onPredict={onPredict}
         result={{
           probability: 0.58,
           model_version: "v001-hist_gb",
+          alert_threshold: 0.45,
           signals: [
             { feature: "touches_dependencies", value: 1, typical: 0, effect: 0.21 },
           ],
@@ -325,7 +389,268 @@ describe("IntegrationPanel & RiskCalculator", () => {
       />,
     );
     expect(screen.getByText("58%")).toBeInTheDocument();
+    expect(screen.getByText(/Would trigger alert \(>= 45%\)/)).toBeInTheDocument();
     expect(screen.getByText(/v001-hist_gb/)).toBeInTheDocument();
     expect(screen.getByText("Top signals")).toBeInTheDocument();
+    expect(screen.getByText(/Strongest signal: Changes dependencies/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dependency upgrade" }));
+    expect(onPredict).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repo: "acme/web-platform",
+        touches_dependencies: 1,
+      }),
+    );
+  });
+});
+
+describe("App navigation & redirects", () => {
+  it("renders the 4 primary destinations in the top bar", async () => {
+    render(wrap(<App />, ["/"]));
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(nav).toHaveTextContent("Runs");
+    expect(nav).toHaveTextContent("Risk check");
+    expect(nav).toHaveTextContent("Monitor");
+    expect(nav).toHaveTextContent("Models");
+    expect(nav).not.toHaveTextContent("Tracker");
+    expect(nav).not.toHaveTextContent("Drift");
+    expect(nav).not.toHaveTextContent("Integrations");
+  });
+
+  it("redirects legacy /tracker, /drift, and /integrations routes to /monitor", async () => {
+    render(wrap(<App />, ["/drift"]));
+    expect(await screen.findByRole("heading", { name: "Monitor" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Input drift" })).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("GitHub auth, workspace switcher, model switch & repo importer", () => {
+  it("shows Sign in with GitHub link and hides operator token prompt when GitHub OAuth is enabled", async () => {
+    vi.spyOn(api, "authSession").mockResolvedValue({
+      auth_required: true,
+      authenticated: false,
+      github_oauth_enabled: true,
+      user: null,
+      active_workspace: "public",
+    });
+    vi.spyOn(api, "health").mockResolvedValue({
+      status: "ok",
+      mode: "live",
+      auth_required: true,
+      connected_repos: 2,
+      active_model: "v001-hist_gb",
+      runs: { total: 10, pending: 0, passed: 8, failed: 2 },
+      scenarios: [],
+    });
+    vi.spyOn(api, "runs").mockResolvedValue({
+      items: [],
+      counts: { total: 0, pending: 0, passed: 0, failed: 0 },
+      repos: [],
+    });
+
+    render(wrap(<App />, ["/"]));
+    const signInLink = await screen.findByRole("link", { name: "Sign in with GitHub" });
+    expect(signInLink).toHaveAttribute(
+      "href",
+      "/api/auth/github/login?next=%2Fmonitor%3Ftab%3Dintegrations",
+    );
+    expect(screen.queryByRole("button", { name: "Operator sign in" })).not.toBeInTheDocument();
+  });
+
+  it("shows workspace switcher defaulting to My workspace when signed in with GitHub", async () => {
+    window.sessionStorage.clear();
+    vi.spyOn(api, "authSession").mockResolvedValue({
+      auth_required: true,
+      authenticated: true,
+      is_admin: false,
+      github_oauth_enabled: true,
+      user: {
+        github_user_id: 42,
+        login: "octocat",
+        avatar_url: null,
+        workspace_slug: "gh-octocat",
+      },
+      active_workspace: "mine",
+    });
+    const healthSpy = vi.spyOn(api, "health").mockResolvedValue({
+      status: "ok",
+      mode: "live",
+      auth_required: true,
+      connected_repos: 1,
+      active_model: "v001-hist_gb",
+      runs: { total: 0, pending: 0, passed: 0, failed: 0 },
+      scenarios: [],
+    });
+    vi.spyOn(api, "runs").mockResolvedValue({
+      items: [],
+      counts: { total: 0, pending: 0, passed: 0, failed: 0 },
+      repos: [],
+    });
+
+    render(wrap(<App />, ["/"]));
+    expect(await screen.findByText("@octocat")).toBeInTheDocument();
+    const mineBtn = screen.getByRole("button", { name: "My workspace" });
+    const publicBtn = screen.getByRole("button", { name: "Public showcase" });
+    expect(mineBtn).toHaveAttribute("aria-pressed", "true");
+    expect(publicBtn).toHaveAttribute("aria-pressed", "false");
+    expect(healthSpy).toHaveBeenCalledWith("mine");
+
+    fireEvent.click(publicBtn);
+    expect(publicBtn).toHaveAttribute("aria-pressed", "true");
+    expect(mineBtn).toHaveAttribute("aria-pressed", "false");
+    expect(healthSpy).toHaveBeenCalledWith("public");
+  });
+
+  it("falls back to Operator sign in when GitHub OAuth is disabled and auth is required", async () => {
+    vi.spyOn(api, "authSession").mockResolvedValue({
+      auth_required: true,
+      authenticated: false,
+      github_oauth_enabled: false,
+      user: null,
+    });
+    vi.spyOn(api, "health").mockResolvedValue({
+      status: "ok",
+      mode: "simulator",
+      auth_required: true,
+      connected_repos: 0,
+      active_model: null,
+      runs: { total: 0, pending: 0, passed: 0, failed: 0 },
+      scenarios: [],
+    });
+    vi.spyOn(api, "runs").mockResolvedValue({
+      items: [],
+      counts: { total: 0, pending: 0, passed: 0, failed: 0 },
+      repos: [],
+    });
+
+    render(wrap(<App />, ["/"]));
+    expect(await screen.findByRole("button", { name: "Operator sign in" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Sign in with GitHub" })).not.toBeInTheDocument();
+  });
+
+  it("renders WorkspaceModelSwitch progress below min_custom_runs and enables custom actions when ready", () => {
+    const onSelectMode = vi.fn();
+    const onTrainCustom = vi.fn();
+    const { rerender } = render(
+      <WorkspaceModelSwitch
+        workspace={SAMPLE_WORKSPACE}
+        canEdit={true}
+        onSelectMode={onSelectMode}
+        onTrainCustom={onTrainCustom}
+      />,
+    );
+
+    expect(screen.getByText("Shared platform model")).toBeInTheDocument();
+    expect(screen.getByText("Custom workspace model")).toBeInTheDocument();
+    expect(screen.getByText(/48/)).toBeInTheDocument();
+    expect(screen.getByText(/150/)).toBeInTheDocument();
+    expect(screen.getByText(/more finished GitHub runs before training/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Train custom model" })).not.toBeInTheDocument();
+
+    rerender(
+      <WorkspaceModelSwitch
+        workspace={{
+          ...SAMPLE_WORKSPACE,
+          finished_github_runs: 180,
+          custom_model_version: "v002-hist_gb",
+        }}
+        canEdit={true}
+        onSelectMode={onSelectMode}
+        onTrainCustom={onTrainCustom}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Use custom model" }));
+    expect(onSelectMode).toHaveBeenCalledWith("custom");
+    fireEvent.click(screen.getByRole("button", { name: "Train custom model" }));
+    expect(onTrainCustom).toHaveBeenCalled();
+  });
+
+  it("renders per-workspace webhook secret reveal/hide and 1-click GitHub repo importer with max_repos limit", () => {
+    const onAddRepo = vi.fn();
+    const reposQuery = {
+      status: "success",
+      data: [
+        {
+          id: 1,
+          provider: "github",
+          full_name: "octocat/api-service",
+          enabled: true,
+          alert_threshold: 0.45,
+          has_slack_webhook: false,
+          has_discord_webhook: false,
+          post_pr_comment: false,
+          last_synced_at: null,
+          created_at: "2026-03-01T10:00:00",
+        },
+      ],
+      refetch: () => Promise.resolve(),
+    } as never;
+    const emptyReposQuery = {
+      status: "success",
+      data: [],
+      refetch: () => Promise.resolve(),
+    } as never;
+    const alertsQuery = {
+      status: "success",
+      data: [],
+      refetch: () => Promise.resolve(),
+    } as never;
+    const availableReposQuery = {
+      status: "success",
+      data: SAMPLE_AVAILABLE_GITHUB_REPOS,
+      refetch: () => Promise.resolve(),
+    } as never;
+
+    const { rerender } = render(
+      wrap(
+        <IntegrationPanel
+          reposQuery={emptyReposQuery}
+          alertsQuery={alertsQuery}
+          workspaceData={{ ...SAMPLE_WORKSPACE, max_repos: 1 }}
+          availableReposQuery={availableReposQuery}
+          canEdit={true}
+          onAddRepo={onAddRepo}
+          onSyncRepo={() => undefined}
+          onDeleteRepo={() => undefined}
+        />,
+      ),
+    );
+
+    expect(screen.getByText(/\/api\/webhooks\/github\/gh-octocat/)).toBeInTheDocument();
+    expect(screen.queryByText(SAMPLE_WORKSPACE.webhook_secret!)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
+    expect(screen.getByText(SAMPLE_WORKSPACE.webhook_secret!)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByText(SAMPLE_WORKSPACE.webhook_secret!)).not.toBeInTheDocument();
+
+    const connectButtons = screen.getAllByRole("button", { name: "Connect" });
+    fireEvent.click(connectButtons[0]);
+    expect(onAddRepo).toHaveBeenCalledWith({
+      full_name: "octocat/api-service",
+      alert_threshold: 0.45,
+      post_pr_comment: false,
+    });
+
+    rerender(
+      wrap(
+        <IntegrationPanel
+          reposQuery={reposQuery}
+          alertsQuery={alertsQuery}
+          workspaceData={{ ...SAMPLE_WORKSPACE, max_repos: 1 }}
+          availableReposQuery={availableReposQuery}
+          canEdit={true}
+          onAddRepo={onAddRepo}
+          onSyncRepo={() => undefined}
+          onDeleteRepo={() => undefined}
+        />,
+      ),
+    );
+
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText(/Repository limit reached \(1\/1\)/i)).toBeInTheDocument();
+    for (const btn of screen.getAllByRole("button", { name: "Connect" })) {
+      expect(btn).toBeDisabled();
+    }
   });
 });

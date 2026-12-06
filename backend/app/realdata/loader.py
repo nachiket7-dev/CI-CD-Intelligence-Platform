@@ -26,8 +26,24 @@ UNBUILDABLE_CONTRACT_FEATURES = [
         "reason": "Changes to .github/workflows/* are not flagged in commit metadata.",
     },
     {
+        "feature": "touches_tests",
+        "reason": "Changes to test paths are not flagged in commit metadata.",
+    },
+    {
+        "feature": "docs_only",
+        "reason": "Per-file extensions are not included in commit metadata.",
+    },
+    {
         "feature": "queue_depth_at_start",
         "reason": "Runner queue depth at start instant is not available in the dataset.",
+    },
+    {
+        "feature": "run_attempt",
+        "reason": "Run attempt retries are dropped to avoid partial re-run bias.",
+    },
+    {
+        "feature": "is_default_branch",
+        "reason": "Repository default branch mapping is not recorded per row.",
     },
 ]
 
@@ -37,7 +53,10 @@ AVAILABLE_CONTRACT_FEATURES = [
     "trigger_type",
     "files_changed",
     "lines_changed",
+    "is_bot_author",
     "workflow_fail_rate_recent",
+    "repo_fail_rate_recent",
+    "workflow_failure_streak",
     "hours_since_last_failure",
     "author_recent_fail_rate",
     "hour_of_day",

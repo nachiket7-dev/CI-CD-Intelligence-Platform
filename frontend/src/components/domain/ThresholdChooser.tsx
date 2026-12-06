@@ -85,8 +85,8 @@ export function ThresholdChooser({
   const currentMetrics = interpolateMetrics(sortedThresholds, value);
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-card border border-rule bg-paper p-4">
+    <div className="divide-y divide-rule">
+      <div className="pb-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm font-medium text-ink">
@@ -118,7 +118,7 @@ export function ThresholdChooser({
         </div>
       </div>
 
-      <div className="rounded-card border border-rule bg-paper p-4">
+      <div className="py-5">
         <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
           <div>
             <label htmlFor="threshold-slider" className="block text-sm font-medium text-ink">
@@ -146,7 +146,7 @@ export function ThresholdChooser({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="threshold-number" className="text-sm text-muted">
               Threshold
             </label>
@@ -179,7 +179,7 @@ export function ThresholdChooser({
           </div>
         </div>
 
-        <div className="mt-6 border-t border-rule pt-4">
+        <div className="mt-5">
           <StatRow>
             <Stat
               label="Selected threshold"
@@ -209,49 +209,53 @@ export function ThresholdChooser({
         </div>
       </div>
 
-      <div>
-        <h4 className="mb-2 text-sm font-medium text-ink">Evaluated thresholds reference</h4>
-        <Table caption="Precision, recall and share of runs flagged at each evaluated threshold">
-          <thead>
-            <tr>
-              <TH>Flag runs at or above</TH>
-              <TH className="text-right">Precision</TH>
-              <TH className="text-right">Recall</TH>
-              <TH className="text-right">Runs flagged</TH>
-            </tr>
-          </thead>
-          <tbody>
-            {sortedThresholds.map((t) => {
-              const isSelected = Math.abs(t.threshold - value) < 0.01;
-              const isTarget = targetRow && Math.abs(t.threshold - targetRow.threshold) < 0.01;
-              return (
-                <tr
-                  key={t.threshold}
-                  className={isSelected ? "bg-paper-3" : undefined}
-                >
-                  <TD className="num font-outlier">
-                    <button
-                      type="button"
-                      onClick={() => onChange(t.threshold)}
-                      className="num font-outlier text-ink underline underline-offset-4"
-                    >
-                      {formatPercent(t.threshold)}
-                    </button>
-                    {isTarget && (
-                      <span className="ml-2 inline-flex items-center rounded-pill bg-cool-soft px-1.5 py-0.5 text-xs font-medium text-cool">
-                        target
-                      </span>
-                    )}
-                  </TD>
-                  <TD className="num text-right font-outlier">{formatPercent(t.precision)}</TD>
-                  <TD className="num text-right font-outlier">{formatPercent(t.recall)}</TD>
-                  <TD className="num text-right font-outlier">{formatPercent(t.flagged_share)}</TD>
-                </tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      </div>
+      <details className="pt-4">
+        <summary className="cursor-pointer text-sm font-medium text-ink-2 hover:text-ink">
+          Evaluated thresholds reference
+        </summary>
+        <div className="mt-3">
+          <Table caption="Precision, recall and share of runs flagged at each evaluated threshold">
+            <thead>
+              <tr>
+                <TH>Flag runs at or above</TH>
+                <TH className="text-right">Precision</TH>
+                <TH className="text-right">Recall</TH>
+                <TH className="text-right">Runs flagged</TH>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedThresholds.map((t) => {
+                const isSelected = Math.abs(t.threshold - value) < 0.01;
+                const isTarget = targetRow && Math.abs(t.threshold - targetRow.threshold) < 0.01;
+                return (
+                  <tr
+                    key={t.threshold}
+                    className={isSelected ? "bg-paper-3" : undefined}
+                  >
+                    <TD className="num font-outlier">
+                      <button
+                        type="button"
+                        onClick={() => onChange(t.threshold)}
+                        className="num font-outlier text-ink underline underline-offset-4"
+                      >
+                        {formatPercent(t.threshold)}
+                      </button>
+                      {isTarget && (
+                        <span className="ml-2 inline-flex items-center rounded-pill bg-cool-soft px-1.5 py-0.5 text-xs font-medium text-cool">
+                          target
+                        </span>
+                      )}
+                    </TD>
+                    <TD className="num text-right font-outlier">{formatPercent(t.precision)}</TD>
+                    <TD className="num text-right font-outlier">{formatPercent(t.recall)}</TD>
+                    <TD className="num text-right font-outlier">{formatPercent(t.flagged_share)}</TD>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        </div>
+      </details>
     </div>
   );
 }

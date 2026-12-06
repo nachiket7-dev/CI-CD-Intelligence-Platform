@@ -48,7 +48,7 @@ def normalize_database_url(url: str) -> str:
 
 
 class Database:
-    def __init__(self, url: str):
+    def __init__(self, url: str, *, auto_migrate: bool = True):
         url = normalize_database_url(url)
         kwargs: dict = {}
         if url.startswith("sqlite"):
@@ -59,10 +59,15 @@ class Database:
                 Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         self.engine: Engine = create_engine(url, **kwargs)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
-        run_migrations(self.engine)
+        if auto_migrate:
+            run_migrations(self.engine)
 
     def session(self) -> Session:
         return self.sessions()
+
+    @property
+    def public_workspace_id(self) -> int:
+        return 1
 
 
 def get_session(request: Request) -> Iterator[Session]:

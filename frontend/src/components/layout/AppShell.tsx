@@ -1,18 +1,17 @@
 import { useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
 
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { useAuthSession, useHealth, useLogin, useLogout } from "@/lib/hooks";
+import { useWorkspace } from "@/lib/workspace";
 import { SyntheticBanner } from "../domain/SyntheticBanner";
 
 const NAV = [
   { to: "/", label: "Runs", end: true },
-  { to: "/models", label: "Models" },
-  { to: "/tracker", label: "Tracker" },
-  { to: "/drift", label: "Drift" },
-  { to: "/integrations", label: "Integrations" },
   { to: "/predict", label: "Risk check" },
+  { to: "/monitor", label: "Monitor" },
+  { to: "/models", label: "Models" },
 ];
 
 /** A new shell is a top bar. A sidebar is earned by more than about seven destinations. */
@@ -21,12 +20,36 @@ export function AppShell() {
   const session = useAuthSession();
   const login = useLogin();
   const logout = useLogout();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const { workspace, setWorkspace, hasUser } = useWorkspace();
+
   const [showAuth, setShowAuth] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
   const nav = import.meta.env.DEV ? [...NAV, { to: "/design", label: "Design system" }] : NAV;
 
   const authRequired = Boolean(session.data?.auth_required);
   const authenticated = Boolean(session.data?.authenticated);
+  const githubOAuthEnabled = Boolean(session.data?.github_oauth_enabled);
+  const user = session.data?.user ?? null;
+  const showAdminOverride = searchParams.get("admin") === "1";
+  const showLegacyTokenAuth = (!githubOAuthEnabled && authRequired) || showAdminOverride;
+
+  const nextTarget =
+    location.pathname === "/" && !location.search
+      ? "/monitor?tab=integrations"
+      : `${location.pathname}${location.search}`;
+  const loginHref = `/api/auth/github/login?next=${encodeURIComponent(nextTarget)}`;
+
+  const activeModelText = health.data
+    ? health.data.active_model
+      ? `Active model ${health.data.active_model}`
+      : "No active model"
+    : "";
+
+  const showUtilityStrip = Boolean(
+    activeModelText || user || githubOAuthEnabled || showLegacyTokenAuth,
+  );
 
   return (
     <>
@@ -37,45 +60,101 @@ export function AppShell() {
         Skip to main content
       </a>
       <header className="sticky top-0 z-(--z-sticky-nav) max-w-full overflow-hidden border-b border-rule bg-paper">
-        <div className="container flex h-14 items-center gap-3 sm:gap-6">
-          <NavLink to="/" aria-label="CI/CD Intelligence, home" className="shrink-0 font-display text-title font-medium text-ink no-underline">
-            CI/CD Intelligence
-          </NavLink>
-          <nav aria-label="Main" className="-mx-2 flex min-w-0 flex-1 gap-1 overflow-x-auto">
-            {nav.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) =>
-                  cn(
-                    "inline-flex h-9 items-center rounded-pill px-3 text-sm font-medium whitespace-nowrap no-underline transition-colors duration-(--dur-micro) pointer-coarse:h-11",
-                    isActive ? "bg-paper-3 text-ink" : "text-ink-2 hover:bg-paper-3 hover:text-ink",
-                  )
-                }
-              >
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-          <div className="hidden items-center gap-3 sm:flex">
-            <p className="text-sm text-muted">
-              {health.data ? (health.data.active_model ? `Active model ${health.data.active_model}` : "No active model") : ""}
-            </p>
-            {authRequired && (
-              authenticated ? (
-                <Button type="button" variant="quiet" onClick={() => logout.mutate()}>
-                  Sign out
-                </Button>
-              ) : (
-                <Button type="button" onClick={() => setShowAuth((s) => !s)}>
-                  Operator sign in
-                </Button>
-              )
-            )}
+        <div className="container flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-2 lg:h-14 lg:flex-nowrap lg:py-0">
+          <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-6">
+            <NavLink
+              to={hasUser ? `/?ws=${workspace}` : "/"}
+              aria-label="CI/CD Intelligence, home"
+              className="shrink-0 font-display text-title font-medium text-ink no-underline"
+            >
+              CI/CD Intelligence
+            </NavLink>
+            <nav aria-label="Main" className="-mx-2 flex min-w-0 flex-1 gap-1 overflow-x-auto">
+              {nav.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={hasUser ? `${item.to}?ws=${workspace}` : item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    cn(
+                      "inline-flex h-9 items-center rounded-pill px-3 text-sm font-medium whitespace-nowrap no-underline transition-colors duration-(--dur-micro) pointer-coarse:h-11",
+                      isActive ? "bg-paper-3 text-ink" : "text-ink-2 hover:bg-paper-3 hover:text-ink",
+                    )
+                  }
+                >
+                  {item.label}
+                </NavLink>
+              ))}
+            </nav>
           </div>
+          {showUtilityStrip && (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2.5 border-t border-rule pt-2 lg:w-auto lg:shrink-0 lg:justify-end lg:border-t-0 lg:pt-0">
+              {activeModelText && (
+                <p className={cn("truncate text-xs text-muted lg:text-sm", user && "lg:hidden xl:block")}>
+                  {activeModelText}
+                </p>
+              )}
+              {user ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div role="group" aria-label="Workspace" className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-pressed={workspace === "public"}
+                      onClick={() => setWorkspace("public")}
+                      className={cn(
+                        "inline-flex h-9 items-center rounded-pill px-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-(--dur-micro) pointer-coarse:h-11",
+                        workspace === "public"
+                          ? "bg-accent-soft text-accent"
+                          : "text-ink-2 hover:bg-paper-3 hover:text-ink active:bg-paper",
+                      )}
+                    >
+                      Public showcase
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={workspace === "mine"}
+                      onClick={() => setWorkspace("mine")}
+                      className={cn(
+                        "inline-flex h-9 items-center rounded-pill px-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-(--dur-micro) pointer-coarse:h-11",
+                        workspace === "mine"
+                          ? "bg-accent-soft text-accent"
+                          : "text-ink-2 hover:bg-paper-3 hover:text-ink active:bg-paper",
+                      )}
+                    >
+                      My workspace
+                    </button>
+                  </div>
+                  <span className="max-w-36 truncate text-sm text-ink-2">@{user.login}</span>
+                  <Button type="button" variant="quiet" onClick={() => logout.mutate()}>
+                    Sign out
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  {githubOAuthEnabled && (!authenticated || !authRequired) && (
+                    <a
+                      href={loginHref}
+                      className="inline-flex h-9 items-center justify-center rounded-pill border border-rule-2 px-3.5 text-sm font-medium whitespace-nowrap text-ink no-underline transition-colors duration-(--dur-micro) hover:bg-paper-3 active:bg-paper pointer-coarse:h-11"
+                    >
+                      Sign in with GitHub
+                    </a>
+                  )}
+                  {showLegacyTokenAuth &&
+                    (authenticated ? (
+                      <Button type="button" variant="quiet" onClick={() => logout.mutate()}>
+                        Sign out
+                      </Button>
+                    ) : (
+                      <Button type="button" onClick={() => setShowAuth((s) => !s)}>
+                        Operator sign in
+                      </Button>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-        {authRequired && !authenticated && showAuth && (
+        {showLegacyTokenAuth && !authenticated && showAuth && (
           <div className="border-t border-rule bg-paper-2 py-2.5">
             <form
               className="container flex flex-wrap items-center gap-3"
@@ -112,7 +191,11 @@ export function AppShell() {
           </div>
         )}
       </header>
-      <SyntheticBanner mode={health.data?.mode} connectedRepos={health.data?.connected_repos} />
+      <SyntheticBanner
+        mode={health.data?.mode}
+        connectedRepos={health.data?.connected_repos}
+        workspace={workspace}
+      />
       <main id="main-content" tabIndex={-1} className="container min-w-0 max-w-full py-8 focus:outline-none">
         <Outlet />
       </main>

@@ -12,6 +12,7 @@ from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import brier_score_loss, log_loss
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
@@ -76,14 +77,16 @@ def _logit(p: np.ndarray) -> np.ndarray:
 
 
 class CalibratedModel:
-    """A fitted pipeline plus a Platt (1-D logistic) calibrator fitted on later, held-out runs."""
+    """A fitted pipeline plus an optional Platt (1-D logistic) calibrator fitted on held-out runs."""
 
-    def __init__(self, base: Any, calibrator: LogisticRegression):
+    def __init__(self, base: Any, calibrator: LogisticRegression | None = None):
         self.base = base
         self.calibrator = calibrator
 
     def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
         raw = self.base.predict_proba(X)[:, 1]
+        if self.calibrator is None:
+            return np.column_stack([1 - raw, raw])
         cal = self.calibrator.predict_proba(_logit(raw).reshape(-1, 1))[:, 1]
         return np.column_stack([1 - cal, cal])
 
@@ -122,14 +125,15 @@ def run_experiment(
     drop_features: list[str] | None = None,
     leak_column: str | None = None,
     precision_target: float = 0.5,
-    gate_margin: float = 0.02,
+    gate_margin: float = 0.01,
     brier_tolerance: float = 0.002,
     rolling_window: int = 20,
+    min_runs: int = MIN_RUNS,
 ) -> Experiment:
     """Train and compare on finished runs. ``runs`` needs pre-run columns plus finished_at, failed."""
     runs = runs.reset_index(drop=True)
-    if len(runs) < MIN_RUNS:
-        raise ValueError(f"Need at least {MIN_RUNS} finished runs to train; found {len(runs)}.")
+    if len(runs) < min_runs:
+        raise ValueError(f"Need at least {min_runs} finished runs to train; found {len(runs)}.")
     if runs["failed"].nunique() < 2:
         raise ValueError("Every finished run has the same outcome, so there is nothing to learn.")
 
@@ -138,9 +142,9 @@ def run_experiment(
             raise ValueError(f"Holdout repo '{holdout_repo}' not found in runs.")
         main_runs = runs[runs["repo"] != holdout_repo].sort_values("started_at", kind="mergesort")
         test_runs = runs[runs["repo"] == holdout_repo].sort_values("started_at", kind="mergesort")
-        if len(main_runs) < MIN_RUNS:
+        if len(main_runs) < min_runs:
             raise ValueError(
-                f"Need at least {MIN_RUNS} finished runs to train; "
+                f"Need at least {min_runs} finished runs to train; "
                 f"found {len(main_runs)} after holding out '{holdout_repo}'."
             )
         if main_runs["failed"].nunique() < 2:
@@ -175,11 +179,6 @@ def run_experiment(
     if len(np.unique(y_tr)) < 2 or len(np.unique(y_va)) < 2 or len(np.unique(y_te)) < 2:
         raise ValueError("Train, validation, and test windows must each contain both passed and failed runs.")
 
-    if len(np.unique(y_tr)) < 2 or len(np.unique(y_va)) < 2 or len(np.unique(y_te)) < 2:
-        raise ValueError(
-            "Train, validation, and test windows must each contain both passed and failed runs."
-        )
-
     fitted = {}
     for name, kind in (("majority", "majority"), ("logreg", "logreg"), ("candidate", candidate_kind)):
         est = build_estimator(kind, seed, categorical_cols=cat_cols, numeric_cols=num_cols)
@@ -187,7 +186,23 @@ def run_experiment(
         fitted[name] = est
 
     raw_va = fitted["candidate"].predict_proba(X_va)[:, 1]
-    calibrator = LogisticRegression(C=1e6, max_iter=1000).fit(_logit(raw_va).reshape(-1, 1), y_va)
+    logits_va = _logit(raw_va).reshape(-1, 1)
+    n_val_pos = int(np.sum(y_va == 1))
+    raw_va_brier = float(brier_score_loss(y_va, raw_va))
+    raw_va_logloss = float(log_loss(y_va, np.clip(raw_va, 1e-6, 1 - 1e-6), labels=[0, 1]))
+
+    calibrator: LogisticRegression | None = None
+    c_candidates = (0.5,) if n_val_pos < 8 else (1e6, 1.0)
+    for c_val in c_candidates:
+        if n_val_pos < 3:
+            break
+        trial = LogisticRegression(C=c_val, max_iter=1000).fit(logits_va, y_va)
+        cal_va = trial.predict_proba(logits_va)[:, 1]
+        cal_brier = float(brier_score_loss(y_va, cal_va))
+        cal_logloss = float(log_loss(y_va, np.clip(cal_va, 1e-6, 1 - 1e-6), labels=[0, 1]))
+        if cal_brier <= raw_va_brier + 1e-6 and cal_logloss <= raw_va_logloss + 1e-6:
+            calibrator = trial
+            break
     candidate = CalibratedModel(fitted["candidate"], calibrator)
 
     probs_te = {

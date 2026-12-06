@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,17 +18,19 @@ from .db import Database
 from .orm import RepositoryIntegration, Run
 from .schemas import HealthOut, RunCounts
 from .services_data import DomainError, NotFound, counts, scenario_catalog
-from .services_models import active_model
+from .services_jobs import reap_stale_jobs
+from .services_models import resolve_serving_model
 from .services_scheduler import scheduler_loop
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
-    db = Database(settings.database_url)
+    db = Database(settings.database_url, auto_migrate=not settings.skip_import_migrations)
     settings.models_dir.mkdir(parents=True, exist_ok=True)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        reap_stale_jobs(db)
         task: asyncio.Task | None = None
         if settings.enable_scheduler:
             task = asyncio.create_task(scheduler_loop(db, settings))
@@ -68,24 +70,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     @app.get("/api/health", response_model=HealthOut, tags=["meta"])
-    def health() -> HealthOut:
+    def health(request: Request, workspace: str | None = Query(None)) -> HealthOut:
         with app.state.db.session() as session:
-            model = active_model(session, source="github") or active_model(session)
+            ws, _ = auth.resolve_workspace(
+                session, request, settings, workspace=workspace, require_write=False
+            )
+            model, _ = resolve_serving_model(session, ws.id, source="github")
+            if model is None:
+                model, _ = resolve_serving_model(session, ws.id, source="simulator")
             has_live = (
-                session.scalar(select(func.count()).select_from(Run).where(Run.source == "github")) or 0
+                session.scalar(
+                    select(func.count())
+                    .select_from(Run)
+                    .where(Run.workspace_id == ws.id, Run.source == "github")
+                )
+                or 0
             ) > 0
             has_sim = (
-                session.scalar(select(func.count()).select_from(Run).where(Run.source == "simulator")) or 0
+                session.scalar(
+                    select(func.count())
+                    .select_from(Run)
+                    .where(Run.workspace_id == ws.id, Run.source == "simulator")
+                )
+                or 0
             ) > 0
             mode = "mixed" if (has_live and has_sim) else ("live" if has_live else "simulator")
-            connected_repos = session.scalar(select(func.count()).select_from(RepositoryIntegration)) or 0
+            connected_repos = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(RepositoryIntegration)
+                    .where(RepositoryIntegration.workspace_id == ws.id)
+                )
+                or 0
+            )
             return HealthOut(
                 status="ok",
                 mode=mode,
                 auth_required=settings.auth_required,
                 connected_repos=connected_repos,
                 active_model=model.version if model else None,
-                runs=RunCounts(**counts(session)),
+                active_model_source=model.source if model else None,
+                active_model_threshold=model.alert_threshold if model else None,
+                runs=RunCounts(**counts(session, workspace_id=ws.id)),
                 scenarios=list(scenario_catalog(settings)),
             )
 

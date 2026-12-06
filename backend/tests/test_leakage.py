@@ -35,7 +35,8 @@ def test_a_run_never_sees_its_own_outcome(frame):
     ordered = frame.sort_values("started_at").reset_index(drop=True)
     flipped = ordered.copy()
     flipped["failed"] = ~flipped["failed"]
-    own = build_features(ordered, ordered)["workflow_fail_rate_recent"].iloc[:1]
-    other = build_features(flipped, flipped)["workflow_fail_rate_recent"].iloc[:1]
-    # The very first run has no finished history, so its rolling rate is the fixed prior either way.
-    assert own.iloc[0] == other.iloc[0]
+    own_feats = build_features(ordered, ordered)
+    other_feats = build_features(flipped, flipped)
+    # The very first run has no finished history, so rolling rates and streaks match the prior.
+    for col in ("workflow_fail_rate_recent", "repo_fail_rate_recent", "workflow_failure_streak"):
+        assert own_feats[col].iloc[0] == other_feats[col].iloc[0]

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .clock import utcnow
 from .config import Settings
 from .contract import PRE_RUN_COLUMNS
-from .orm import AlertDelivery, Outcome, Prediction, Run, SimTruth
+from .orm import AlertDelivery, Outcome, Prediction, Run, SimTruth, Workspace
 from .simulator.generate import simulate
 from .simulator.scenarios import Scenario, load_scenarios
 
@@ -37,16 +37,54 @@ def pick_scenarios(settings: Settings, names: list[str] | None) -> list[Scenario
     return [catalog[n] for n in chosen]
 
 
-def get_run(db: Session, run_id: int) -> Run:
+def ensure_public_workspace(db: Session) -> Workspace:
+    ws = db.scalar(select(Workspace).where(Workspace.slug == "public"))
+    if ws is not None:
+        return ws
+    ws = db.get(Workspace, 1)
+    if ws is not None:
+        return ws
+    ws = Workspace(
+        id=1,
+        slug="public",
+        name="Public Showcase",
+        webhook_secret="",
+        model_mode="shared",
+        created_at=utcnow(),
+    )
+    db.add(ws)
+    db.commit()
+    db.refresh(ws)
+    return ws
+
+
+get_public_workspace = ensure_public_workspace
+
+
+def _resolve_ws_id(db: Session, workspace_id: int | None) -> int:
+    if workspace_id is not None:
+        return workspace_id
+    return ensure_public_workspace(db).id
+
+
+def get_run(db: Session, run_id: int, workspace_id: int | None = None) -> Run:
     run = db.get(Run, run_id)
-    if run is None:
+    if run is None or (workspace_id is not None and run.workspace_id != workspace_id):
         raise NotFound(f"Run {run_id} does not exist.")
     return run
 
 
-def finished_runs_frame(db: Session, source: str | None = None) -> pd.DataFrame:
+def finished_runs_frame(
+    db: Session, source: str | None = None, workspace_id: int | None = None
+) -> pd.DataFrame:
     """Finished runs: pre-run columns plus finished_at and failed (no duration, by design)."""
-    stmt = select(Run, Outcome).join(Outcome, Outcome.run_id == Run.id).order_by(Run.started_at, Run.id)
+    ws_id = _resolve_ws_id(db, workspace_id)
+    stmt = (
+        select(Run, Outcome)
+        .join(Outcome, Outcome.run_id == Run.id)
+        .where(Run.workspace_id == ws_id)
+        .order_by(Run.started_at, Run.id)
+    )
     if source is not None:
         stmt = stmt.where(Run.source == source)
     rows = db.execute(stmt).all()
@@ -62,13 +100,21 @@ def finished_runs_frame(db: Session, source: str | None = None) -> pd.DataFrame:
     return frame
 
 
-def recent_history_for_targets(db: Session, targets: pd.DataFrame, source: str, window: int) -> pd.DataFrame:
+def recent_history_for_targets(
+    db: Session,
+    targets: pd.DataFrame,
+    source: str,
+    window: int,
+    workspace_id: int | None = None,
+) -> pd.DataFrame:
     """Fetch only the bounded recent finished runs needed to score ``targets`` in O(window)."""
     cols = ["repo", "workflow_name", "author", "finished_at", "failed"]
     if targets.empty:
         return pd.DataFrame(columns=cols)
 
+    ws_id = _resolve_ws_id(db, workspace_id)
     max_started = pd.to_datetime(targets["started_at"]).max().to_pydatetime()
+    repos = {str(r.repo) for r in targets.itertuples(index=False)}
     wf_pairs = {(str(r.repo), str(r.workflow_name)) for r in targets.itertuples(index=False)}
     author_pairs = {(str(r.repo), str(r.author)) for r in targets.itertuples(index=False)}
 
@@ -82,19 +128,37 @@ def recent_history_for_targets(db: Session, targets: pd.DataFrame, source: str, 
             seen_ids.add(run.id)
             records.append(
                 {
+                    "run_id": run.id,
                     "repo": run.repo,
                     "workflow_name": run.workflow_name,
                     "author": run.author,
+                    "started_at": run.started_at,
                     "finished_at": outcome.finished_at,
                     "failed": outcome.failed,
                 }
             )
+
+    for repo in repos:
+        repo_rows = db.execute(
+            select(Run, Outcome)
+            .join(Outcome, Outcome.run_id == Run.id)
+            .where(
+                Run.workspace_id == ws_id,
+                Run.source == source,
+                Run.repo == repo,
+                Outcome.finished_at <= max_started,
+            )
+            .order_by(Outcome.finished_at.desc(), Run.id.desc())
+            .limit(window)
+        ).all()
+        _collect(repo_rows)
 
     for repo, wf in wf_pairs:
         wf_rows = db.execute(
             select(Run, Outcome)
             .join(Outcome, Outcome.run_id == Run.id)
             .where(
+                Run.workspace_id == ws_id,
                 Run.source == source,
                 Run.repo == repo,
                 Run.workflow_name == wf,
@@ -109,6 +173,7 @@ def recent_history_for_targets(db: Session, targets: pd.DataFrame, source: str, 
             select(Run, Outcome)
             .join(Outcome, Outcome.run_id == Run.id)
             .where(
+                Run.workspace_id == ws_id,
                 Run.source == source,
                 Run.repo == repo,
                 Run.workflow_name == wf,
@@ -125,6 +190,7 @@ def recent_history_for_targets(db: Session, targets: pd.DataFrame, source: str, 
             select(Run, Outcome)
             .join(Outcome, Outcome.run_id == Run.id)
             .where(
+                Run.workspace_id == ws_id,
                 Run.source == source,
                 Run.repo == repo,
                 Run.author == author,
@@ -138,18 +204,30 @@ def recent_history_for_targets(db: Session, targets: pd.DataFrame, source: str, 
     frame = pd.DataFrame.from_records(records)
     if frame.empty:
         return pd.DataFrame(columns=cols)
+    frame = frame.sort_values(["started_at", "run_id"], kind="mergesort").reset_index(drop=True)
     frame["finished_at"] = pd.to_datetime(frame["finished_at"])
-    return frame
+    return frame[cols]
 
 
-def counts(db: Session, repo: str | None = None, source: str | None = None) -> dict[str, int]:
-    base = select(func.count()).select_from(Run)
+def counts(
+    db: Session,
+    repo: str | None = None,
+    source: str | None = None,
+    workspace_id: int | None = None,
+) -> dict[str, int]:
+    ws_id = _resolve_ws_id(db, workspace_id)
+    base = select(func.count()).select_from(Run).where(Run.workspace_id == ws_id)
     if repo:
         base = base.where(Run.repo == repo)
     if source:
         base = base.where(Run.source == source)
     total = db.scalar(base) or 0
-    done = select(func.count()).select_from(Outcome).join(Run, Run.id == Outcome.run_id)
+    done = (
+        select(func.count())
+        .select_from(Outcome)
+        .join(Run, Run.id == Outcome.run_id)
+        .where(Run.workspace_id == ws_id)
+    )
     if repo:
         done = done.where(Run.repo == repo)
     if source:
@@ -163,13 +241,14 @@ def _py(value):
     return value.item() if hasattr(value, "item") else value
 
 
-def _store(db: Session, frame: pd.DataFrame, pending: int) -> list[Run]:
+def _store(db: Session, frame: pd.DataFrame, pending: int, workspace_id: int = 1) -> list[Run]:
     now = utcnow()
     cutoff = len(frame) - pending
     runs: list[Run] = []
     for i, row in enumerate(frame.itertuples(index=False)):
         started = row.started_at.to_pydatetime()
         run = Run(
+            workspace_id=workspace_id,
             **{c: _py(getattr(row, c)) for c in PRE_RUN_COLUMNS if c != "started_at"},
             started_at=started,
         )
@@ -193,19 +272,26 @@ def _store(db: Session, frame: pd.DataFrame, pending: int) -> list[Run]:
 
 
 def simulate_into_db(
-    db: Session, settings: Settings, names: list[str] | None, runs_per_scenario: int, seed: int, pending: int
+    db: Session,
+    settings: Settings,
+    names: list[str] | None,
+    runs_per_scenario: int,
+    seed: int,
+    pending: int,
+    workspace_id: int | None = None,
 ) -> dict[str, int]:
+    ws_id = _resolve_ws_id(db, workspace_id)
     scenarios = pick_scenarios(settings, names)
-    sim_run_ids = select(Run.id).where(Run.source == "simulator")
+    sim_run_ids = select(Run.id).where(Run.source == "simulator", Run.workspace_id == ws_id)
     db.execute(delete(AlertDelivery).where(AlertDelivery.run_id.in_(sim_run_ids)))
     db.execute(delete(Prediction).where(Prediction.run_id.in_(sim_run_ids)))
     db.execute(delete(SimTruth).where(SimTruth.run_id.in_(sim_run_ids)))
     db.execute(delete(Outcome).where(Outcome.run_id.in_(sim_run_ids)))
-    db.execute(delete(Run).where(Run.source == "simulator"))
+    db.execute(delete(Run).where(Run.source == "simulator", Run.workspace_id == ws_id))
     frame = simulate(scenarios, runs_per_scenario, seed)
-    _store(db, frame, min(pending, len(frame)))
+    _store(db, frame, min(pending, len(frame)), workspace_id=ws_id)
     db.commit()
-    return counts(db, source="simulator")
+    return counts(db, source="simulator", workspace_id=ws_id)
 
 
 def add_live_runs(
@@ -216,12 +302,21 @@ def add_live_runs(
     *,
     drift: bool = False,
     drift_queue_boost: float = 0.0,
+    workspace_id: int | None = None,
 ) -> list[Run]:
     """Append pending simulated runs after the latest simulated run."""
-    last = db.scalar(select(func.max(Run.started_at)).where(Run.source == "simulator"))
+    ws_id = _resolve_ws_id(db, workspace_id)
+    last = db.scalar(
+        select(func.max(Run.started_at)).where(Run.source == "simulator", Run.workspace_id == ws_id)
+    )
     if last is None:
         raise DomainError("There are no simulated runs yet. Generate a dataset first.")
-    total = db.scalar(select(func.count()).select_from(Run).where(Run.source == "simulator")) or 0
+    total = (
+        db.scalar(
+            select(func.count()).select_from(Run).where(Run.source == "simulator", Run.workspace_id == ws_id)
+        )
+        or 0
+    )
     scenarios = pick_scenarios(settings, None)
     frame = simulate(
         scenarios,
@@ -232,7 +327,7 @@ def add_live_runs(
         drift=drift,
         drift_queue_boost=drift_queue_boost,
     ).head(count)
-    runs = _store(db, frame, pending=count)
+    runs = _store(db, frame, pending=count, workspace_id=ws_id)
     db.commit()
     return runs
 

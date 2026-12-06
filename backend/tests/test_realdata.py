@@ -87,9 +87,16 @@ def test_loader_maps_pre_run_columns_and_drops_forbidden(tmp_path):
     assert set(clean_df.columns) == expected_present
 
     # Unbuildable contract features must NOT be in clean_df (no imputation)
-    assert "touches_dependencies" not in clean_df.columns
-    assert "touches_ci_config" not in clean_df.columns
-    assert "queue_depth_at_start" not in clean_df.columns
+    for col in (
+        "touches_dependencies",
+        "touches_ci_config",
+        "touches_tests",
+        "docs_only",
+        "queue_depth_at_start",
+        "run_attempt",
+        "is_default_branch",
+    ):
+        assert col not in clean_df.columns
 
     # Post-run forbidden fields must be dropped
     assert "duration" not in clean_df.columns
@@ -150,4 +157,4 @@ def test_realdata_api_and_cli_persistence(client, tmp_path):
     assert data["id"] == record.id
     assert data["dataset_name"] == record.dataset_name
     assert "missing_contract_features" in data
-    assert len(data["missing_contract_features"]) == 3
+    assert len(data["missing_contract_features"]) == 7

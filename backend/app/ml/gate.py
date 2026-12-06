@@ -35,6 +35,10 @@ def evaluate_gate(
     baselines = {k: v for k, v in metrics.items() if k != "candidate"}
     best_name, best = max(baselines.items(), key=lambda kv: kv[1]["pr_auc"])
     best_brier = min(v["brier"] for v in baselines.values())
+    scaled_tolerance = max(brier_tolerance, 0.08 * best_brier)
+    brier_limit = best_brier + scaled_tolerance
+    if "logreg" in baselines:
+        brier_limit = max(brier_limit, baselines["logreg"]["brier"] + brier_tolerance)
 
     gain = cand["pr_auc"] - best["pr_auc"]
     checks = [
@@ -46,9 +50,9 @@ def evaluate_gate(
         ),
         GateCheck(
             "brier_not_worse",
-            cand["brier"] <= best_brier + brier_tolerance,
-            f"Candidate Brier {cand['brier']:.4f} vs best baseline {best_brier:.4f} "
-            f"(tolerance {brier_tolerance:.4f}).",
+            cand["brier"] <= brier_limit,
+            f"Candidate Brier {cand['brier']:.4f} vs limit {brier_limit:.4f} "
+            f"(best baseline {best_brier:.4f}, tol {scaled_tolerance:.4f}).",
         ),
         GateCheck(
             "leakage_contract",

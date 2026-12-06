@@ -1,0 +1,114 @@
+name: ci-risk-check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pre-run-risk-check:
+    runs-on: ubuntu-latest
+    if: ${{ vars.CI_INTEL_URL != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Compute pre-run diff features and score risk
+        env:
+          CI_INTEL_URL: ${{ vars.CI_INTEL_URL }}
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_WORKFLOW: ${{ github.workflow }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import urllib.error
+          import urllib.request
+
+          base = os.environ.get("BASE_SHA") or "HEAD~1"
+          head = os.environ.get("HEAD_SHA") or "HEAD"
+          diff_out = subprocess.check_output(
+              ["git", "diff", "--numstat", f"{base}...{head}"], text=True
+          )
+
+          files = []
+          lines_changed = 0
+          for line in diff_out.splitlines():
+              parts = line.split("\t")
+              if len(parts) == 3:
+                  add, delete, path = parts
+                  files.append(path)
+                  lines_changed += (int(add) if add.isdigit() else 0) + (
+                      int(delete) if delete.isdigit() else 0
+                  )
+
+          dep_names = {
+              "package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+              "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock",
+              "go.mod", "cargo.toml", "dockerfile",
+          }
+          doc_exts = (".md", ".mdx", ".rst", ".txt", ".adoc")
+          touches_deps = int(any(f.lower().rsplit("/", 1)[-1] in dep_names for f in files))
+          touches_ci = int(any(".github/workflows/" in f.lower() for f in files))
+          touches_tests = int(
+              any(
+                  "test" in f.lower().rsplit("/", 1)[-1]
+                  or f.lower().startswith(("tests/", "test/"))
+                  for f in files
+              )
+          )
+          docs_only = int(bool(files) and all(f.lower().endswith(doc_exts) for f in files))
+
+          payload = {
+              "repo": os.environ["GITHUB_REPO"],
+              "workflow_name": os.environ["GITHUB_WORKFLOW"],
+              "trigger_type": os.environ["GITHUB_EVENT_NAME"],
+              "author": os.environ["GITHUB_ACTOR"],
+              "files_changed": max(1, len(files)),
+              "lines_changed": lines_changed,
+              "touches_dependencies": touches_deps,
+              "touches_ci_config": touches_ci,
+              "queue_depth_at_start": 0,
+              "run_attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1),
+              "is_default_branch": 0,
+              "touches_tests": touches_tests,
+              "docs_only": docs_only,
+          }
+
+          url = os.environ["CI_INTEL_URL"].rstrip("/") + "/api/predict?source=github"
+          req = urllib.request.Request(
+              url,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  result = json.loads(resp.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              print(f"Risk check skipped/unavailable (HTTP {exc.code}): {exc.read().decode('utf-8', 'ignore')}")
+              raise SystemExit(0)
+
+          pct = round(result["probability"] * 100, 1)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              lines = [
+                  f"### Pre-Run CI Failure Risk: **{pct}%**",
+                  f"- Model: `{result.get('model_version')}` ({result.get('model_source', 'github')})",
+              ]
+              for sig in result.get("signals", [])[:4]:
+                  lines.append(
+                      f"- `{sig['feature']}` = `{sig['value']}` (effect {sig['effect'] * 100:+.1f} pts)"
+                  )
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          PY

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { DataState, EmptyState } from "@/components/ui/DataState";
 import { Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
+import { Stat, StatRow } from "@/components/ui/Stat";
 import { Table, TD, TH } from "@/components/ui/Table";
 import { featureLabel, formatDateTime, formatDecimal, formatPercent } from "@/lib/format";
 import type { DriftReport, DriftStatus } from "@/lib/types";
@@ -23,33 +24,52 @@ export function DriftStatusBadge({ status }: { status: DriftStatus }) {
   return <Badge tone={toneMap[status]}>{labelMap[status]}</Badge>;
 }
 
+function driftExecutiveSummary(report: DriftReport): string {
+  const shifted = report.numeric_features.filter((f) => f.status === "shifted");
+  const watch = report.numeric_features.filter((f) => f.status === "watch");
+  if (shifted.length > 0) {
+    const names = shifted.slice(0, 3).map((f) => featureLabel(f.feature)).join(", ");
+    return `Significant distribution shift detected in ${shifted.length} ${shifted.length === 1 ? "feature" : "features"} (${names}). Retrain the model on recent runs if live accuracy drops.`;
+  }
+  if (watch.length > 0) {
+    const names = watch.slice(0, 3).map((f) => featureLabel(f.feature)).join(", ");
+    return `Moderate shift detected in ${names}. Keep monitoring failure rates and prediction calibration.`;
+  }
+  return "Live inputs closely match the training window across all tracked features.";
+}
+
 export function DriftTable({ report }: { report: DriftReport }) {
+  const shiftedCount = report.numeric_features.filter((f) => f.status === "shifted").length;
+  const watchCount = report.numeric_features.filter((f) => f.status === "watch").length;
+
   return (
-    <>
-      <div className="mb-4 rounded-card border border-rule bg-paper p-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-sm font-medium text-ink">
-              {report.model_version ? `Model ${report.model_version}` : "Active model"}
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
-              <span>
-                Reference window: {formatDateTime(report.reference_window.from)} to{" "}
-                {formatDateTime(report.reference_window.to)} (
-                <span className="num font-outlier">{report.n_reference.toLocaleString()}</span> runs)
-              </span>
-              <span>
-                Live window: {formatDateTime(report.live_window.from)} to{" "}
-                {formatDateTime(report.live_window.to)} (
-                <span className="num font-outlier">{report.n_live.toLocaleString()}</span> runs)
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted">Overall status</span>
-            <DriftStatusBadge status={report.overall_status} />
-          </div>
-        </div>
+    <div className="space-y-6">
+      <div className="border-b border-rule pb-5">
+        <StatRow>
+          <Stat
+            label="Overall status"
+            measured={false}
+            value={<DriftStatusBadge status={report.overall_status} />}
+            note={report.model_version ? `Model ${report.model_version}` : undefined}
+          />
+          <Stat
+            label="Reference runs"
+            value={report.n_reference.toLocaleString()}
+            note={`${formatDateTime(report.reference_window.from)} to ${formatDateTime(report.reference_window.to)}`}
+          />
+          <Stat
+            label="Live runs"
+            value={report.n_live.toLocaleString()}
+            note={`${formatDateTime(report.live_window.from)} to ${formatDateTime(report.live_window.to)}`}
+          />
+          <Stat
+            label="Shifted features"
+            value={shiftedCount}
+            tone={shiftedCount > 0 ? "bad" : watchCount > 0 ? "ink" : "ok"}
+            note={watchCount > 0 ? `${watchCount} on watch` : "All others stable"}
+          />
+        </StatRow>
+        <p className="mt-4 text-sm text-ink-2">{driftExecutiveSummary(report)}</p>
       </div>
 
       <Table caption="Numeric feature drift comparing training window to recent live runs, sorted by PSI">
@@ -57,7 +77,6 @@ export function DriftTable({ report }: { report: DriftReport }) {
           <tr>
             <TH>Feature</TH>
             <TH className="text-right">PSI</TH>
-            <TH className="text-right">KS statistic</TH>
             <TH className="text-right">Reference mean</TH>
             <TH className="text-right">Live mean</TH>
             <TH>Status</TH>
@@ -69,10 +88,6 @@ export function DriftTable({ report }: { report: DriftReport }) {
             <tr key={row.feature}>
               <TD className="font-medium text-ink">{featureLabel(row.feature)}</TD>
               <TD className="num text-right font-outlier">{formatDecimal(row.psi, 3)}</TD>
-              <TD className="num text-right font-outlier">
-                {formatDecimal(row.ks_statistic, 3)}
-                <span className="ml-1 text-xs text-muted">(p={formatDecimal(row.ks_pvalue, 3)})</span>
-              </TD>
               <TD className="num text-right font-outlier text-ink-2">{formatDecimal(row.reference_mean, 2)}</TD>
               <TD className="num text-right font-outlier text-ink">{formatDecimal(row.live_mean, 2)}</TD>
               <TD>
@@ -84,66 +99,99 @@ export function DriftTable({ report }: { report: DriftReport }) {
         </tbody>
       </Table>
 
-      {report.categorical_features.length > 0 && (
-        <div className="mt-8 border-t border-rule pt-6">
-          <h3 className="mb-2 text-sm font-medium text-ink">Categorical feature share breakdown</h3>
-          <p className="mb-4 text-sm text-muted">
-            Proportion of categories in the training window compared against recent live runs.
-          </p>
-          <div className="space-y-6">
-            {report.categorical_features.map((catRow) => (
-              <div key={catRow.feature} className="rounded-card border border-rule bg-paper p-4">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-ink">{featureLabel(catRow.feature)}</span>
-                    <span className="text-sm text-muted">
-                      PSI <span className="num font-outlier">{formatDecimal(catRow.psi, 3)}</span>
-                    </span>
-                  </div>
-                  <DriftStatusBadge status={catRow.status} />
-                </div>
-                <Table caption={`Category proportions for ${catRow.feature}`}>
-                  <thead>
-                    <tr>
-                      <TH>Category</TH>
-                      <TH className="text-right">Reference share</TH>
-                      <TH className="text-right">Live share</TH>
-                      <TH className="text-right">Change</TH>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {catRow.shares.map((share) => {
-                      const prefix = share.delta > 0 ? "+" : "";
-                      return (
-                        <tr key={share.category}>
-                          <TD className="text-ink">{share.category}</TD>
-                          <TD className="num text-right font-outlier">
-                            {formatPercent(share.reference_share, 1)}
-                            <span className="ml-1 text-xs text-muted">({share.reference_count})</span>
-                          </TD>
-                          <TD className="num text-right font-outlier">
-                            {formatPercent(share.live_share, 1)}
-                            <span className="ml-1 text-xs text-muted">({share.live_count})</span>
-                          </TD>
-                          <TD
-                            className={`num text-right font-outlier ${
-                              Math.abs(share.delta) > 0.1 ? "text-accent" : "text-muted"
-                            }`}
-                          >
-                            {prefix}
-                            {formatPercent(share.delta, 1)}
-                          </TD>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </Table>
-              </div>
-            ))}
+      <details className="border-t border-rule pt-4">
+        <summary className="cursor-pointer text-sm font-medium text-ink-2 hover:text-ink">
+          KS statistics and categorical breakdown
+        </summary>
+        <div className="mt-4 space-y-6">
+          <div>
+            <h3 className="mb-2 text-sm font-medium text-ink">Kolmogorov-Smirnov test details</h3>
+            <Table caption="Kolmogorov-Smirnov statistic and p-value per numeric feature">
+              <thead>
+                <tr>
+                  <TH>Feature</TH>
+                  <TH className="text-right">KS statistic</TH>
+                  <TH className="text-right">p-value</TH>
+                  <TH className="text-right">Ref std</TH>
+                  <TH className="text-right">Live std</TH>
+                </tr>
+              </thead>
+              <tbody>
+                {report.numeric_features.map((row) => (
+                  <tr key={row.feature}>
+                    <TD className="text-ink">{featureLabel(row.feature)}</TD>
+                    <TD className="num text-right font-outlier">{formatDecimal(row.ks_statistic, 3)}</TD>
+                    <TD className="num text-right font-outlier text-ink-2">{formatDecimal(row.ks_pvalue, 3)}</TD>
+                    <TD className="num text-right font-outlier text-ink-2">{formatDecimal(row.reference_std, 2)}</TD>
+                    <TD className="num text-right font-outlier text-ink-2">{formatDecimal(row.live_std, 2)}</TD>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
           </div>
+
+          {report.categorical_features.length > 0 && (
+            <div className="border-t border-rule pt-4">
+              <h3 className="mb-1 text-sm font-medium text-ink">Categorical feature share breakdown</h3>
+              <p className="mb-4 text-sm text-muted">
+                Proportion of categories in the training window compared against recent live runs.
+              </p>
+              <div className="divide-y divide-rule border-t border-rule">
+                {report.categorical_features.map((catRow) => (
+                  <div key={catRow.feature} className="py-4 first:pt-4 last:pb-0">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-ink">{featureLabel(catRow.feature)}</span>
+                        <span className="text-sm text-muted">
+                          PSI <span className="num font-outlier">{formatDecimal(catRow.psi, 3)}</span>
+                        </span>
+                      </div>
+                      <DriftStatusBadge status={catRow.status} />
+                    </div>
+                    <Table caption={`Category proportions for ${catRow.feature}`}>
+                      <thead>
+                        <tr>
+                          <TH>Category</TH>
+                          <TH className="text-right">Reference share</TH>
+                          <TH className="text-right">Live share</TH>
+                          <TH className="text-right">Change</TH>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {catRow.shares.map((share) => {
+                          const prefix = share.delta > 0 ? "+" : "";
+                          return (
+                            <tr key={share.category}>
+                              <TD className="text-ink">{share.category}</TD>
+                              <TD className="num text-right font-outlier">
+                                {formatPercent(share.reference_share, 1)}
+                                <span className="ml-1 text-xs text-muted">({share.reference_count})</span>
+                              </TD>
+                              <TD className="num text-right font-outlier">
+                                {formatPercent(share.live_share, 1)}
+                                <span className="ml-1 text-xs text-muted">({share.live_count})</span>
+                              </TD>
+                              <TD
+                                className={`num text-right font-outlier ${
+                                  Math.abs(share.delta) > 0.1 ? "text-accent" : "text-muted"
+                                }`}
+                              >
+                                {prefix}
+                                {formatPercent(share.delta, 1)}
+                              </TD>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </Table>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-      )}
-    </>
+      </details>
+    </div>
   );
 }
 
@@ -162,16 +210,21 @@ export function DriftPanel({
   onSimulateDrift,
   isSimulating,
 }: DriftPanelProps) {
-  const actions = (
+  const hasSimControls = Boolean(onSimulateLive || onSimulateDrift);
+  const actions = hasSimControls ? (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" variant="secondary" busy={isSimulating} onClick={onSimulateLive}>
-        Add live runs
-      </Button>
-      <Button type="button" variant="primary" busy={isSimulating} onClick={onSimulateDrift}>
-        Simulate drift
-      </Button>
+      {onSimulateLive && (
+        <Button type="button" variant="secondary" busy={isSimulating} onClick={onSimulateLive}>
+          Add live runs
+        </Button>
+      )}
+      {onSimulateDrift && (
+        <Button type="button" variant="primary" busy={isSimulating} onClick={onSimulateDrift}>
+          Simulate drift
+        </Button>
+      )}
     </div>
-  );
+  ) : undefined;
 
   if (query) {
     return (
@@ -187,7 +240,7 @@ export function DriftPanel({
           empty={
             <EmptyState
               title="No live runs to compare"
-              body="The model training window has no subsequent live runs yet. Add live runs or introduce drift to observe feature stability."
+              body="The model training window has no subsequent live runs yet."
               action={actions}
             />
           }
@@ -209,7 +262,7 @@ export function DriftPanel({
       ) : (
         <EmptyState
           title="No live runs to compare"
-          body="The model training window has no subsequent live runs yet. Add live runs or introduce drift to observe feature stability."
+          body="The model training window has no subsequent live runs yet."
           action={actions}
         />
       )}

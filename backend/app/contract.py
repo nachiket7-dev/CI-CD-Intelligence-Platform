@@ -38,11 +38,30 @@ FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec("touches_dependencies", "numeric", "run start", "1 if a dependency file changed."),
     FeatureSpec("touches_ci_config", "numeric", "run start", "1 if CI configuration changed."),
     FeatureSpec("queue_depth_at_start", "numeric", "run start", "Jobs waiting when the run began."),
+    FeatureSpec("run_attempt", "numeric", "run start", "Attempt number for this run (1 = initial run)."),
+    FeatureSpec(
+        "is_default_branch", "numeric", "run start", "1 if running on the repository default branch."
+    ),
+    FeatureSpec("is_bot_author", "numeric", "run start", "1 if triggered by a bot or automation account."),
+    FeatureSpec("touches_tests", "numeric", "run start", "1 if test files were modified in the change."),
+    FeatureSpec("docs_only", "numeric", "run start", "1 if only documentation files were modified."),
     FeatureSpec(
         "workflow_fail_rate_recent",
         "numeric",
         "run start",
         "Smoothed failure rate of the last N runs of this workflow that had already FINISHED.",
+    ),
+    FeatureSpec(
+        "repo_fail_rate_recent",
+        "numeric",
+        "run start",
+        "Smoothed failure rate of the last N finished runs across this repository.",
+    ),
+    FeatureSpec(
+        "workflow_failure_streak",
+        "numeric",
+        "run start",
+        "Consecutive recent failures of this workflow immediately prior to run start.",
     ),
     FeatureSpec(
         "hours_since_last_failure",
@@ -91,6 +110,10 @@ PRE_RUN_COLUMNS: list[str] = [
     "touches_dependencies",
     "touches_ci_config",
     "queue_depth_at_start",
+    "run_attempt",
+    "is_default_branch",
+    "touches_tests",
+    "docs_only",
     "started_at",
 ]
 
@@ -119,6 +142,8 @@ FEATURE_GROUPS: dict[str, dict[str, Any]] = {
         "name": "Rolling history features",
         "features": [
             "workflow_fail_rate_recent",
+            "repo_fail_rate_recent",
+            "workflow_failure_streak",
             "hours_since_last_failure",
             "author_recent_fail_rate",
         ],
@@ -129,6 +154,7 @@ FEATURE_GROUPS: dict[str, dict[str, Any]] = {
             "queue_depth_at_start",
             "hour_of_day",
             "day_of_week",
+            "run_attempt",
         ],
     },
     "change_size": {
@@ -136,6 +162,7 @@ FEATURE_GROUPS: dict[str, dict[str, Any]] = {
         "features": [
             "files_changed",
             "lines_changed",
+            "docs_only",
         ],
     },
     "dependency_and_ci_flags": {
@@ -143,6 +170,9 @@ FEATURE_GROUPS: dict[str, dict[str, Any]] = {
         "features": [
             "touches_dependencies",
             "touches_ci_config",
+            "is_default_branch",
+            "touches_tests",
+            "is_bot_author",
         ],
     },
 }

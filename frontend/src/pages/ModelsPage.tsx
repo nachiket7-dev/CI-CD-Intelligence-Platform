@@ -1,25 +1,30 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { LineChart } from "@/components/charts/LineChart";
+import { AblationPanel } from "@/components/domain/AblationPanel";
 import { GateChecks } from "@/components/domain/GateChecks";
 import { MetricsTable } from "@/components/domain/MetricsTable";
-import { SweepPanel } from "@/components/domain/SweepPanel";
-import { AblationPanel } from "@/components/domain/AblationPanel";
 import { RealDataPanel } from "@/components/domain/RealDataPanel";
+import { SweepPanel } from "@/components/domain/SweepPanel";
 import { findTargetThreshold, ThresholdChooser } from "@/components/domain/ThresholdChooser";
-import { ModelStatusBadge } from "@/components/ui/Badge";
+import { WorkspaceModelSwitch } from "@/components/domain/WorkspaceModelSwitch";
+import { Badge, ModelStatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataState, EmptyState } from "@/components/ui/DataState";
 import { SelectField } from "@/components/ui/Field";
+import { FilterTabs } from "@/components/ui/FilterTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
+import { Stat, StatRow } from "@/components/ui/Stat";
 import { Table, TD, TH } from "@/components/ui/Table";
-import { featureLabel, formatDateTime, formatDecimal } from "@/lib/format";
+import { featureLabel, formatDateTime, formatDecimal, formatPercent } from "@/lib/format";
 import {
   useAblationLatest,
-  useAuthSession,
+  useCurrentWorkspace,
   useHealth,
+  useJob,
   useModels,
   usePromote,
   useRealDataLatest,
@@ -29,9 +34,12 @@ import {
   useSweepLatest,
   useTrain,
   useUpdateThreshold,
+  useUpdateWorkspaceMode,
 } from "@/lib/hooks";
-import type { CandidateKind, Report } from "@/lib/types";
+import type { CandidateKind, Model, Report } from "@/lib/types";
+import { isBackgroundJob } from "@/lib/types";
 import { useUrlState } from "@/lib/useUrlState";
+import { useWorkspace } from "@/lib/workspace";
 
 const CANDIDATES: { value: CandidateKind; label: string }[] = [
   { value: "hist_gb", label: "Gradient boosting" },
@@ -59,7 +67,20 @@ function Importances({ values }: { values: Record<string, number> }) {
   );
 }
 
-function ReportView({
+function modelVerdict(m: Model): string {
+  const cand = m.metrics.candidate;
+  const logreg = m.metrics.logreg;
+  const gain = cand.pr_auc - logreg.pr_auc;
+  if (m.status === "active") {
+    return `Active model: cleared every promotion gate check and scores ${formatDecimal(cand.pr_auc)} PR-AUC against ${formatDecimal(logreg.pr_auc)} for logistic regression.`;
+  }
+  if (m.gate.passed) {
+    return `Ready to promote: passed all gate checks (${gain >= 0 ? "+" : ""}${formatDecimal(gain)} PR-AUC vs logistic regression).`;
+  }
+  return m.gate.reason;
+}
+
+function EvaluationTab({
   report,
   thresholdParam,
   onThresholdChange,
@@ -80,53 +101,26 @@ function ReportView({
 
   return (
     <div className="space-y-6">
-      <Panel title={`Comparison for ${m.version}`} description={`Scores on the final, held-out period of ${m.n_test} runs. Training used ${m.n_train} earlier runs.`}>
+      <Panel
+        title={`Comparison for ${m.version}`}
+        description={`Scores on the final, held-out period of ${m.n_test} runs. Training used ${m.n_train} earlier runs.`}
+      >
         <MetricsTable metrics={m.metrics} precisionTarget={report.precision_target} />
       </Panel>
-      {report.generalisation && report.generalisation.length > 0 && (
-        <Panel
-          title="Generalisation: leave one scenario out"
-          description="Trained on three repositories and evaluated on the fourth, which the model never saw."
-        >
-          <Table caption="PR-AUC on each held-out scenario alongside the normal test">
-            <thead>
-              <tr>
-                <TH>Held-out scenario</TH>
-                <TH className="text-right">Majority PR-AUC</TH>
-                <TH className="text-right">Logistic regression PR-AUC</TH>
-                <TH className="text-right">Candidate PR-AUC</TH>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-rule-2">
-                <TD className="text-ink">Normal test (all scenarios)</TD>
-                <TD className="num text-right font-outlier">{formatDecimal(m.metrics.majority.pr_auc)}</TD>
-                <TD className="num text-right font-outlier">{formatDecimal(m.metrics.logreg.pr_auc)}</TD>
-                <TD className="num text-right font-outlier">{formatDecimal(m.metrics.candidate.pr_auc)}</TD>
-              </tr>
-              {report.generalisation.map((g) => (
-                <tr key={g.scenario}>
-                  <TD className="text-ink-2">Held out: {g.scenario}</TD>
-                  <TD className="num text-right font-outlier">{formatDecimal(g.majority_pr_auc)}</TD>
-                  <TD className="num text-right font-outlier">{formatDecimal(g.logreg_pr_auc)}</TD>
-                  <TD className="num text-right font-outlier">{formatDecimal(g.candidate_pr_auc)}</TD>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-          <p className="mt-3 text-sm text-muted">
-            This measures robustness to a different CI environment, not real-world accuracy.
-          </p>
-        </Panel>
-      )}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Panel title="Promotion gate" description={m.gate.passed ? "The candidate cleared every check." : "The candidate was rejected."}>
-          <GateChecks checks={m.gate.checks} />
-        </Panel>
-        <Panel title="What drives the score" description="How much shuffling each feature hurts PR-AUC on the validation period.">
-          <Importances values={m.importances} />
-        </Panel>
-      </div>
+      <Panel
+        title="Choosing a threshold"
+        description="Flagging more runs catches more failures and raises false alarms. Adjust the cutoff to explore precision and recall trade-offs."
+      >
+        <ThresholdChooser
+          thresholds={report.thresholds}
+          precisionTarget={report.precision_target}
+          value={currentThreshold}
+          savedThreshold={m.alert_threshold}
+          onChange={(val) => onThresholdChange(String(Math.round(val * 100) / 100))}
+          onApplyThreshold={onApplyThreshold}
+          isApplying={isApplyingThreshold}
+        />
+      </Panel>
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title="Precision and recall" description="Higher and further right is better.">
           <LineChart
@@ -174,20 +168,6 @@ function ReportView({
           )}
         </Panel>
       </div>
-      <Panel
-        title="Choosing a threshold"
-        description="Flagging more runs catches more failures and raises false alarms. Adjust the cutoff to explore precision and recall trade-offs."
-      >
-        <ThresholdChooser
-          thresholds={report.thresholds}
-          precisionTarget={report.precision_target}
-          value={currentThreshold}
-          savedThreshold={m.alert_threshold}
-          onChange={(val) => onThresholdChange(String(Math.round(val * 100) / 100))}
-          onApplyThreshold={onApplyThreshold}
-          isApplying={isApplyingThreshold}
-        />
-      </Panel>
       <Panel title="Time-ordered split" description="Training always comes before validation, which comes before the test period.">
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
           {(["train", "validation", "test"] as const).map((k) => (
@@ -205,162 +185,467 @@ function ReportView({
 }
 
 export function ModelsPage() {
+  const queryClient = useQueryClient();
   const health = useHealth();
-  const defaultSource = health.data?.mode === "live" ? "github" : "simulator";
+  const { workspace, canOperateWorkspace, hasUser } = useWorkspace();
+  const defaultSource = workspace === "mine" || health.data?.mode === "live" ? "github" : "simulator";
   const [sourceParam, setSourceParam] = useUrlState("source", "");
   const source = sourceParam || defaultSource;
 
-  const models = useModels(source);
+  const [tab, setTab] = useUrlState("tab", "summary");
   const [selected, setSelected] = useUrlState("model", "");
   const [thresholdParam, setThresholdParam] = useUrlState("threshold", "");
-  const report = useReport(selected ? Number(selected) : undefined);
+
+  const models = useModels(source);
+  const workspaceQuery = useCurrentWorkspace({ enabled: workspace === "mine" && hasUser });
+  const modelList = models.data ?? [];
+  const defaultModel = modelList.find((m) => m.status === "active") ?? modelList[0];
+  const inspected = modelList.find((m) => String(m.id) === selected) ?? defaultModel;
+  const inspectedId = inspected?.id;
+
+  const report = useReport(inspectedId, source, { enabled: Boolean(inspectedId) && tab === "evaluation" });
+  const sweep = useSweepLatest({ enabled: tab === "research" });
+  const ablation = useAblationLatest({ enabled: tab === "research" });
+  const realdata = useRealDataLatest({ enabled: tab === "research" });
+
   const train = useTrain();
   const promote = usePromote();
-  const sweep = useSweepLatest();
   const runSweep = useRunSweep();
-  const ablation = useAblationLatest();
   const runAblation = useRunAblation();
-  const realdata = useRealDataLatest();
-  const session = useAuthSession();
   const updateThreshold = useUpdateThreshold();
+  const updateWorkspaceMode = useUpdateWorkspaceMode();
+
   const [candidate, setCandidate] = useState<CandidateKind>("hist_gb");
-  const canOperate = !session.data?.auth_required || Boolean(session.data?.authenticated);
+  const [activeJobId, setActiveJobId] = useState<number | null>(null);
+  const [activeJobKind, setActiveJobKind] = useState<"train" | "sweep" | "ablation" | null>(null);
+  const job = useJob(activeJobId);
+
+  const canOperate = canOperateWorkspace;
+  const isJobRunning = job.data?.status === "queued" || job.data?.status === "running";
+
+  useEffect(() => {
+    if (!job.data) return;
+    if (job.data.status === "succeeded") {
+      queryClient.invalidateQueries();
+      const createdModelId = job.data.result_ref?.model_id;
+      if (typeof createdModelId === "number") {
+        setSelected(String(createdModelId));
+      }
+      setActiveJobId(null);
+      setActiveJobKind(null);
+    } else if (job.data.status === "failed") {
+      setActiveJobId(null);
+      setActiveJobKind(null);
+    }
+  }, [job.data, queryClient, setSelected]);
+
   const error =
-    train.error ?? promote.error ?? runSweep.error ?? runAblation.error ?? updateThreshold.error;
+    train.error ??
+    promote.error ??
+    runSweep.error ??
+    runAblation.error ??
+    updateThreshold.error ??
+    updateWorkspaceMode.error;
+  const showActions = canOperate && modelList.some((m) => m.status === "candidate");
+
+  const startTrain = (kind: CandidateKind) => {
+    train.mutate(
+      { candidate: kind, source, wait: false },
+      {
+        onSuccess: (res) => {
+          if (isBackgroundJob(res)) {
+            if (res.status === "succeeded") {
+              const id = res.result_ref?.model_id;
+              if (typeof id === "number") setSelected(String(id));
+            } else {
+              setActiveJobKind("train");
+              setActiveJobId(res.id);
+            }
+          } else {
+            setSelected(String(res.id));
+          }
+        },
+      },
+    );
+  };
+
+  const startSweep = () => {
+    runSweep.mutate(
+      { candidate, wait: false },
+      {
+        onSuccess: (res) => {
+          if (isBackgroundJob(res) && res.status !== "succeeded") {
+            setActiveJobKind("sweep");
+            setActiveJobId(res.id);
+          }
+        },
+      },
+    );
+  };
+
+  const startAblation = () => {
+    runAblation.mutate(
+      { candidate, wait: false },
+      {
+        onSuccess: (res) => {
+          if (isBackgroundJob(res) && res.status !== "succeeded") {
+            setActiveJobKind("ablation");
+            setActiveJobId(res.id);
+          }
+        },
+      },
+    );
+  };
 
   return (
     <>
       <PageHeader
         title="Models"
-        description="Train a candidate, compare it with the baselines, and promote it only if it clears the gate."
+        description="Inspect the active model, compare against baselines, and verify the promotion gate."
         actions={
-          <div className="flex flex-wrap items-center gap-3">
-            <SelectField
-              label="Source"
-              name="model-source"
-              value={source}
-              onChange={(e) => {
-                setSourceParam(e.target.value);
-                if (selected) setSelected("");
-              }}
-              options={[
-                { value: "github", label: "GitHub Actions" },
-                { value: "simulator", label: "Sandbox simulator" },
-              ]}
-            />
-            {canOperate && (
-              <>
-                <SelectField
-                  label="Candidate"
-                  name="candidate"
-                  value={candidate}
-                  onChange={(e) => setCandidate(e.target.value as CandidateKind)}
-                  options={CANDIDATES}
-                />
-                <Button
-                  variant="primary"
-                  busy={train.isPending}
-                  onClick={() =>
-                    train.mutate(
-                      { candidate, source },
-                      { onSuccess: (m) => setSelected(String(m.id)) },
-                    )
-                  }
-                >
-                  Train and run gate
-                </Button>
-              </>
-            )}
-          </div>
+          <SelectField
+            label="Source"
+            name="model-source"
+            value={source}
+            onChange={(e) => {
+              setSourceParam(e.target.value);
+              if (selected) setSelected("");
+            }}
+            options={[
+              { value: "github", label: "GitHub Actions" },
+              { value: "simulator", label: "Sandbox simulator" },
+            ]}
+          />
         }
       />
-      {error && <p role="alert" aria-live="assertive" className="mb-4 text-bad">{error.message}</p>}
-      <div className="space-y-6 min-w-0 max-w-full">
-        <Panel title="Registry">
-          <DataState
-            query={models}
-            skeleton={<SkeletonRows rows={3} label="Loading models" />}
-            isEmpty={(d) => d.length === 0}
-            empty={<EmptyState title="No models yet" body="Train a candidate. It needs at least 300 finished runs, so generate a dataset first if the Runs page is empty." />}
-          >
-            {(list) => (
-              <Table caption="Trained models and their gate result">
-                <thead>
-                  <tr>
-                    <TH>Version</TH>
-                    <TH>Status</TH>
-                    <TH className="text-right">PR-AUC</TH>
-                    <TH className="text-right"><span className="sm:hidden">Brier</span><span className="hidden sm:inline">Brier score</span></TH>
-                    <TH className="hidden sm:table-cell">Trained</TH>
-                    <TH className="pr-0 sm:pr-4">
-                      <span className="visually-hidden">Actions</span>
-                    </TH>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.map((m) => (
-                    <tr key={m.id}>
-                      <TD>
-                        <button
-                          type="button"
-                          onClick={() => setSelected(String(m.id))}
-                          aria-label={`Select model ${m.version}`}
-                          className="num font-outlier text-ink underline underline-offset-4"
-                        >
-                          {m.version}
-                        </button>
-                      </TD>
-                      <TD>
-                        <ModelStatusBadge status={m.status} />
-                      </TD>
-                      <TD className="num text-right font-outlier">{formatDecimal(m.metrics.candidate.pr_auc)}</TD>
-                      <TD className="num text-right font-outlier">{formatDecimal(m.metrics.candidate.brier, 4)}</TD>
-                      <TD className="hidden num font-outlier text-ink-2 sm:table-cell">{formatDateTime(m.created_at)}</TD>
-                      <TD className="text-right pr-0 sm:pr-4">
-                        {m.status === "candidate" && (
-                          <Button
-                            variant="primary"
-                            busy={promote.isPending}
-                            onClick={() => promote.mutate(m.id)}
-                          >
-                            Promote
-                          </Button>
-                        )}
-                      </TD>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            )}
-          </DataState>
-        </Panel>
-        <SweepPanel
-          query={sweep}
-          onRunSweep={() => runSweep.mutate({ candidate })}
-          isBusy={runSweep.isPending}
-        />
-        <AblationPanel
-          query={ablation}
-          onRunAblation={() => runAblation.mutate({ candidate })}
-          isBusy={runAblation.isPending}
-        />
-        <RealDataPanel query={realdata} />
-        {models.data && models.data.length > 0 && (
-          <DataState query={report} skeleton={<SkeletonRows rows={6} label="Loading report" />}>
-            {(r) => (
-              <ReportView
-                report={r}
-                thresholdParam={thresholdParam}
-                onThresholdChange={setThresholdParam}
-                onApplyThreshold={
-                  canOperate
-                    ? (val) => updateThreshold.mutate({ id: r.model.id, alert_threshold: val })
+
+      {hasUser && workspace === "public" && !canOperate && (
+        <p className="mb-4 text-sm text-muted">
+          Viewing Public showcase (read-only). Switch to My workspace in the header to train or select models for your own repositories.
+        </p>
+      )}
+      {error && (
+        <p role="alert" aria-live="assertive" className="mb-4 text-bad">
+          {error.message}
+        </p>
+      )}
+      {job.data && (isJobRunning || job.data.status === "failed") && (
+        <p
+          role={job.data.status === "failed" ? "alert" : "status"}
+          aria-live="polite"
+          className={`mb-4 text-sm ${job.data.status === "failed" ? "text-bad" : "text-ink-2"}`}
+        >
+          Background {job.data.kind} job <span className="num font-outlier">#{job.data.id}</span>: {job.data.status}
+          {job.data.error && ` — ${job.data.error}`}
+        </p>
+      )}
+
+      {inspected && (
+        <Panel
+          className="mb-6"
+          title={inspected.version}
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <ModelStatusBadge status={inspected.status} />
+              {canOperate && inspected.status === "candidate" && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  busy={promote.isPending}
+                  onClick={() => promote.mutate(inspected.id)}
+                >
+                  Promote
+                </Button>
+              )}
+            </div>
+          }
+        >
+          <StatRow>
+            <Stat
+              label="PR-AUC"
+              value={formatDecimal(inspected.metrics.candidate.pr_auc)}
+              tone="cool"
+              note={`Baseline ${formatDecimal(inspected.metrics.logreg.pr_auc)}`}
+            />
+            <Stat
+              label="Top-15% capture"
+              value={
+                inspected.metrics.candidate.recall_at_top_15 !== undefined &&
+                inspected.metrics.candidate.recall_at_top_15 !== null
+                  ? formatPercent(inspected.metrics.candidate.recall_at_top_15)
+                  : inspected.metrics.candidate.recall_at_precision !== null
+                    ? formatPercent(inspected.metrics.candidate.recall_at_precision)
+                    : "n/a"
+              }
+              tone="cool"
+              note={
+                inspected.metrics.candidate.lift_at_top_15 !== undefined &&
+                inspected.metrics.candidate.lift_at_top_15 !== null
+                  ? `${formatDecimal(inspected.metrics.candidate.lift_at_top_15, 1)}x lift`
+                  : inspected.metrics.candidate.recall_at_precision !== null
+                    ? `at ${formatPercent(inspected.metrics.candidate.precision_target)} precision`
                     : undefined
-                }
-                isApplyingThreshold={updateThreshold.isPending}
-              />
+              }
+            />
+            <Stat
+              label="Brier score"
+              value={formatDecimal(inspected.metrics.candidate.brier, 4)}
+              note={`Baseline ${formatDecimal(inspected.metrics.logreg.brier, 4)}`}
+            />
+            <Stat
+              label="Alert threshold"
+              value={inspected.alert_threshold != null ? formatPercent(inspected.alert_threshold) : "Not set"}
+              note={inspected.alert_threshold != null ? "Cutoff for PR and chat alerts" : undefined}
+            />
+          </StatRow>
+          <p className="mt-4 border-t border-rule pt-3 text-sm text-ink-2">{modelVerdict(inspected)}</p>
+        </Panel>
+      )}
+
+      <div className="mb-6">
+        <FilterTabs
+          label="Model sections"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "summary", label: "Summary" },
+            { value: "evaluation", label: "Evaluation" },
+            { value: "research", label: "Research" },
+          ]}
+        />
+      </div>
+
+      <div className="min-w-0 max-w-full space-y-6">
+        {tab === "summary" && (
+          <>
+            {workspace === "mine" && hasUser && (
+              <Panel
+                title="Prediction model source"
+                description="Choose whether live runs in your workspace use the shared platform model or a model trained on your own GitHub runs."
+              >
+                <DataState query={workspaceQuery} skeleton={<SkeletonRows rows={3} label="Loading workspace model settings" />}>
+                  {(ws) => (
+                    <WorkspaceModelSwitch
+                      workspace={ws}
+                      canEdit={canOperate}
+                      isSwitching={updateWorkspaceMode.isPending}
+                      isTraining={train.isPending || (isJobRunning && activeJobKind === "train")}
+                      onSelectMode={(mode) => updateWorkspaceMode.mutate(mode)}
+                      onTrainCustom={() => startTrain("hist_gb")}
+                    />
+                  )}
+                </DataState>
+              </Panel>
             )}
-          </DataState>
+
+            <Panel title="Registry">
+              <DataState
+                query={models}
+                skeleton={<SkeletonRows rows={3} label="Loading models" />}
+                isEmpty={(d) => d.length === 0}
+                empty={
+                  workspace === "mine" ? (
+                    <EmptyState
+                      title="No custom workspace models yet"
+                      body={
+                        workspaceQuery.data &&
+                        workspaceQuery.data.finished_github_runs < workspaceQuery.data.min_custom_runs
+                          ? `Your workspace currently uses the shared platform model. Sync at least ${workspaceQuery.data.min_custom_runs} finished GitHub runs to train a custom workspace model.`
+                          : "Train a custom candidate model on your workspace's finished GitHub runs."
+                      }
+                      action={
+                        canOperate &&
+                        workspaceQuery.data &&
+                        workspaceQuery.data.finished_github_runs >= workspaceQuery.data.min_custom_runs ? (
+                          <Button
+                            type="button"
+                            variant="primary"
+                            busy={train.isPending || (isJobRunning && activeJobKind === "train")}
+                            onClick={() => startTrain("hist_gb")}
+                          >
+                            Train custom model
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  ) : (
+                    <EmptyState
+                      title="No models yet"
+                      body="Train a candidate. It needs at least 300 finished runs, so generate a dataset first if the Runs page is empty."
+                      action={
+                        canOperate ? (
+                          <Button
+                            type="button"
+                            variant="primary"
+                            busy={train.isPending || (isJobRunning && activeJobKind === "train")}
+                            onClick={() => startTrain("hist_gb")}
+                          >
+                            Train model
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  )
+                }
+              >
+                {(list) => (
+                  <Table caption="Trained models and their gate result">
+                    <thead>
+                      <tr>
+                        <TH>Version</TH>
+                        <TH>Status</TH>
+                        <TH className="text-right">PR-AUC</TH>
+                        <TH className="text-right">
+                          <span className="sm:hidden">Brier</span>
+                          <span className="hidden sm:inline">Brier score</span>
+                        </TH>
+                        <TH className="hidden sm:table-cell">Trained</TH>
+                        {showActions && (
+                          <TH className="pr-0 sm:pr-4">
+                            <span className="visually-hidden">Actions</span>
+                          </TH>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map((m) => {
+                        const isInspected = m.id === inspected?.id;
+                        return (
+                          <tr key={m.id} className={isInspected ? "bg-paper-3" : undefined}>
+                            <TD>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelected(String(m.id))}
+                                  aria-label={`Select model ${m.version}`}
+                                  aria-pressed={isInspected}
+                                  className="num font-outlier text-ink underline underline-offset-4"
+                                >
+                                  {m.version}
+                                </button>
+                                {isInspected && <Badge tone="cool">Inspecting</Badge>}
+                              </div>
+                            </TD>
+                            <TD>
+                              <ModelStatusBadge status={m.status} />
+                            </TD>
+                            <TD className="num text-right font-outlier">{formatDecimal(m.metrics.candidate.pr_auc)}</TD>
+                            <TD className="num text-right font-outlier">{formatDecimal(m.metrics.candidate.brier, 4)}</TD>
+                            <TD className="hidden num font-outlier text-ink-2 sm:table-cell">{formatDateTime(m.created_at)}</TD>
+                            {showActions && (
+                              <TD className="pr-0 text-right sm:pr-4">
+                                {m.status === "candidate" && (
+                                  <Button
+                                    type="button"
+                                    variant="primary"
+                                    busy={promote.isPending}
+                                    onClick={() => promote.mutate(m.id)}
+                                  >
+                                    Promote
+                                  </Button>
+                                )}
+                              </TD>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </Table>
+                )}
+              </DataState>
+            </Panel>
+
+            {inspected && (
+              <div className="grid gap-6 lg:grid-cols-2">
+                <Panel
+                  title="Promotion gate"
+                  description={inspected.gate.passed ? "The candidate cleared every check." : "The candidate was rejected."}
+                >
+                  <GateChecks checks={inspected.gate.checks} />
+                </Panel>
+                <Panel
+                  title="Top risk drivers"
+                  description="How much shuffling each feature hurts PR-AUC on the validation period."
+                >
+                  <Importances values={inspected.importances} />
+                </Panel>
+              </div>
+            )}
+
+            {canOperate && (
+              <Panel>
+                <details>
+                  <summary className="cursor-pointer text-sm font-medium text-ink">
+                    Train or test weak candidate
+                  </summary>
+                  <p className="mt-2 text-sm text-muted">
+                    Train a new candidate model on {source === "github" ? "GitHub Actions" : "sandbox simulator"} runs,
+                    or verify that a deliberately weak model is blocked by the gate.
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <SelectField
+                      label="Candidate"
+                      name="candidate"
+                      value={candidate}
+                      onChange={(e) => setCandidate(e.target.value as CandidateKind)}
+                      options={CANDIDATES}
+                    />
+                    <Button
+                      type="button"
+                      variant={showActions ? "secondary" : "primary"}
+                      busy={train.isPending || (isJobRunning && activeJobKind === "train")}
+                      onClick={() => startTrain(candidate)}
+                    >
+                      Train and run gate
+                    </Button>
+                  </div>
+                </details>
+              </Panel>
+            )}
+          </>
+        )}
+
+        {tab === "evaluation" && (
+          modelList.length === 0 ? (
+            <Panel>
+              <EmptyState
+                title="No evaluation report yet"
+                body="Train a model on the Summary tab to inspect precision-recall curves, calibration, and alert thresholds."
+              />
+            </Panel>
+          ) : (
+            <DataState query={report} skeleton={<SkeletonRows rows={6} label="Loading evaluation report" />}>
+              {(r) => (
+                <EvaluationTab
+                  report={r}
+                  thresholdParam={thresholdParam}
+                  onThresholdChange={setThresholdParam}
+                  onApplyThreshold={
+                    canOperate
+                      ? (val) => updateThreshold.mutate({ id: r.model.id, alert_threshold: val })
+                      : undefined
+                  }
+                  isApplyingThreshold={updateThreshold.isPending}
+                />
+              )}
+            </DataState>
+          )
+        )}
+
+        {tab === "research" && (
+          <>
+            <SweepPanel
+              query={sweep}
+              onRunSweep={canOperate ? startSweep : undefined}
+              isBusy={runSweep.isPending || (isJobRunning && activeJobKind === "sweep")}
+            />
+            <AblationPanel
+              query={ablation}
+              onRunAblation={canOperate ? startAblation : undefined}
+              isBusy={runAblation.isPending || (isJobRunning && activeJobKind === "ablation")}
+            />
+            <RealDataPanel query={realdata} />
+          </>
         )}
       </div>
     </>

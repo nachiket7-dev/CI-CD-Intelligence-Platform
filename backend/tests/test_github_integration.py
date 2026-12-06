@@ -9,19 +9,24 @@ import json
 import httpx
 import pandas as pd
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.config import Settings
+from app.contract import PRE_RUN_COLUMNS
+from app.integrations.alerts import dispatch_alerts_for_prediction
 from app.integrations.github import (
     GitHubClient,
     handle_workflow_run_webhook,
     is_ci_config_file,
     is_dependency_file,
+    normalize_workflow_name,
+    sync_repository_runs,
     verify_github_signature,
 )
 from app.main import create_app
 from app.ml.explain import top_signals
 from app.ml.features import build_features
-from app.orm import AlertDelivery, RepositoryIntegration, Run
+from app.orm import AlertDelivery, Prediction, RepositoryIntegration, Run
 from app.services_data import finished_runs_frame, recent_history_for_targets
 from app.services_models import active_model, promote, train
 
@@ -54,15 +59,7 @@ def test_recent_history_matches_full_frame(client) -> None:
         targets = pd.DataFrame(
             [
                 {
-                    "repo": r.repo,
-                    "workflow_name": r.workflow_name,
-                    "trigger_type": r.trigger_type,
-                    "author": r.author,
-                    "files_changed": r.files_changed,
-                    "lines_changed": r.lines_changed,
-                    "touches_dependencies": r.touches_dependencies,
-                    "touches_ci_config": r.touches_ci_config,
-                    "queue_depth_at_start": r.queue_depth_at_start,
+                    **{c: getattr(r, c) for c in PRE_RUN_COLUMNS if c != "started_at"},
                     "started_at": pd.to_datetime(r.started_at),
                 }
                 for r in pending
@@ -250,3 +247,249 @@ def test_github_webhook_lifecycle_and_alerts(tmp_path) -> None:
             )
             assert done["outcome_recorded"] is True
             assert done["failed"] is True
+
+
+def test_bot_filtering_normalization_pr_diff_and_causal_queue_depth(tmp_path) -> None:
+    from datetime import datetime
+
+    settings = Settings(database_url="sqlite://", models_dir=tmp_path / "models")
+    app = create_app(settings)
+
+    def gh_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/actions/runs" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "workflow_runs": [
+                        {
+                            "id": 1,
+                            "workflow_id": 10,
+                            "name": "Issue Manager",
+                            "event": "issue_comment",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_started_at": "2026-03-01T10:00:00Z",
+                            "updated_at": "2026-03-01T10:01:00Z",
+                            "head_sha": "sha1",
+                            "head_branch": "main",
+                            "actor": {"login": "github-actions[bot]"},
+                        },
+                        {
+                            "id": 2,
+                            "workflow_id": 20,
+                            "name": "CI Tests #456",
+                            "event": "pull_request",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_started_at": "2026-03-01T10:00:00Z",
+                            "updated_at": "2026-03-01T10:10:00Z",
+                            "head_sha": "sha2",
+                            "head_branch": "feat/tests",
+                            "pull_requests": [{"number": 456}],
+                            "actor": {"login": "alice"},
+                        },
+                        {
+                            "id": 3,
+                            "workflow_id": 20,
+                            "name": "CI Tests #457",
+                            "event": "push",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "run_started_at": "2026-03-01T10:05:00Z",
+                            "updated_at": "2026-03-01T10:08:00Z",
+                            "head_sha": "sha3",
+                            "head_branch": "main",
+                            "actor": {"login": "dependabot[bot]"},
+                        },
+                    ]
+                },
+            )
+        if "/pulls/456/files" in url:
+            return httpx.Response(
+                200,
+                json=[
+                    {"filename": "tests/test_core.py", "changes": 24},
+                    {"filename": "README.md", "changes": 4},
+                ],
+            )
+        if "/commits/sha3" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "stats": {"total": 10},
+                    "files": [{"filename": "docs/guide.md", "changes": 10}],
+                },
+            )
+        return httpx.Response(404)
+
+    gh_http = httpx.Client(transport=httpx.MockTransport(gh_handler))
+    with TestClient(app):
+        with app.state.db.session() as db:
+            assert normalize_workflow_name("CI Tests #456") == "CI Tests"
+            assert normalize_workflow_name("Deploy (#PR)") == "Deploy"
+
+            repo = RepositoryIntegration(
+                provider="github",
+                full_name="acme/core",
+                enabled=True,
+                created_at=datetime(2026, 3, 1, 9, 0, 0),
+            )
+            db.add(repo)
+            db.commit()
+
+            summary = sync_repository_runs(
+                db, settings, repo, limit=50, gh_client=GitHubClient(http_client=gh_http)
+            )
+            assert summary["synced"] == 2
+            assert summary["skipped"] == 1
+
+            runs = list(db.scalars(select(Run).where(Run.repo == "acme/core").order_by(Run.started_at)).all())
+            assert len(runs) == 2
+            r2, r3 = runs
+            assert r2.workflow_name == "CI Tests"
+            assert r2.workflow_id == "20"
+            assert r2.touches_tests == 1
+            assert r2.docs_only == 0
+            assert r2.is_default_branch == 0
+            assert r2.queue_depth_at_start == 0
+
+            # r3 started while r2 was still running -> causal queue_depth_at_start == 1
+            assert r3.workflow_name == "CI Tests"
+            assert r3.docs_only == 1
+            assert r3.is_default_branch == 1
+            assert r3.queue_depth_at_start == 1
+
+            # Cancelled webhook resolves an existing pending run cleanly instead of leaving it orphaned
+            pending_run = Run(
+                source="github",
+                external_run_id="777",
+                run_attempt=1,
+                repo="acme/core",
+                workflow_name="CI Tests",
+                trigger_type="pull_request",
+                author="alice",
+                files_changed=1,
+                lines_changed=5,
+                touches_dependencies=0,
+                touches_ci_config=0,
+                queue_depth_at_start=0,
+                started_at=datetime(2026, 3, 1, 11, 0, 0),
+            )
+            db.add(pending_run)
+            db.commit()
+            res = handle_workflow_run_webhook(
+                db,
+                settings,
+                {
+                    "action": "completed",
+                    "repository": {"full_name": "acme/core"},
+                    "workflow_run": {
+                        "id": 777,
+                        "run_attempt": 1,
+                        "name": "CI Tests",
+                        "event": "pull_request",
+                        "conclusion": "cancelled",
+                        "updated_at": "2026-03-01T11:02:00Z",
+                    },
+                },
+                gh_client=GitHubClient(http_client=gh_http),
+            )
+            assert res["outcome_recorded"] is True
+            assert res["failed"] is False
+
+
+def test_sticky_pr_comment_patches_existing_marker(tmp_path) -> None:
+    from datetime import datetime
+
+    from app.orm import ModelRecord
+
+    settings = Settings(
+        database_url="sqlite://",
+        models_dir=tmp_path / "models",
+        github_token="ghp_test",
+    )
+    app = create_app(settings)
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, str(request.url), body))
+        if request.method == "GET" and "/issues/42/comments" in str(request.url):
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 100, "body": "unrelated comment"},
+                    {"id": 555, "body": "<!-- ci-intel-risk -->\nold risk"},
+                ],
+            )
+        if request.method == "PATCH" and "/issues/comments/555" in str(request.url):
+            return httpx.Response(200, json={"id": 555})
+        return httpx.Response(404)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    with TestClient(app):
+        with app.state.db.session() as db:
+            now = datetime(2026, 3, 1, 10, 0, 0)
+            repo = RepositoryIntegration(
+                provider="github",
+                full_name="acme/web",
+                enabled=True,
+                alert_threshold=0.4,
+                post_pr_comment=True,
+                created_at=now,
+            )
+            model = ModelRecord(
+                version="v001-hist_gb",
+                source="github",
+                algo="hist_gb",
+                seed=1,
+                status="active",
+                alert_threshold=0.4,
+                created_at=now,
+                n_train=10,
+                n_val=5,
+                n_test=5,
+                metrics={},
+                report={},
+                importances={},
+                reference={},
+                gate={"passed": True},
+                artifact_path="unused.joblib",
+            )
+            run = Run(
+                source="github",
+                external_run_id="9001",
+                run_attempt=1,
+                repo="acme/web",
+                workflow_name="ci",
+                trigger_type="pull_request",
+                author="alice",
+                files_changed=2,
+                lines_changed=20,
+                touches_dependencies=0,
+                touches_ci_config=0,
+                queue_depth_at_start=1,
+                started_at=now,
+            )
+            db.add_all([repo, model, run])
+            db.flush()
+            pred = Prediction(
+                run_id=run.id,
+                model_id=model.id,
+                probability=0.75,
+                features={},
+                signals=[],
+                predicted_at=now,
+            )
+            db.add(pred)
+            db.commit()
+            db.refresh(pred)
+
+            deliveries = dispatch_alerts_for_prediction(
+                db, settings, run, pred, pr_number=42, http_client=http
+            )
+            assert len(deliveries) == 1
+            assert deliveries[0].status == "sent"
+            assert any(m == "PATCH" and "/issues/comments/555" in u for m, u, _ in calls)
+            assert not any(m == "POST" for m, _, _ in calls)

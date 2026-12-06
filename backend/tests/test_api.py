@@ -34,6 +34,9 @@ def test_full_flow_scores_before_the_outcome_exists(client):
 
     tracker = client.get("/api/tracker").json()
     assert tracker["n_scored"] == 1
+    assert tracker["recent"][0]["repo"]
+    assert tracker["recent"][0]["workflow_name"]
+    assert "alert_threshold" in tracker["recent"][0]
 
 
 def test_weak_candidate_is_rejected_and_cannot_be_promoted(client):

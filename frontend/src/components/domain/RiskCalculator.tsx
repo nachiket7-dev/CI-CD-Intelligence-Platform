@@ -1,58 +1,158 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SignalList } from "@/components/domain/SignalList";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/Field";
 import { Panel } from "@/components/ui/Panel";
-import { formatPercent } from "@/lib/format";
+import { featureLabel, formatEffect, formatPercent } from "@/lib/format";
 import { riskBand } from "@/lib/risk";
 import type { AdHocPredictRequest, AdHocPredictResponse } from "@/lib/types";
+
+interface RiskCalculatorInitialValues {
+  repo?: string;
+  workflow?: string;
+  trigger?: string;
+  author?: string;
+  files?: string;
+  lines?: string;
+  queue?: string;
+  deps?: boolean;
+  ci?: boolean;
+}
 
 interface RiskCalculatorProps {
   repos: string[];
   onPredict: (req: AdHocPredictRequest) => void;
   result?: AdHocPredictResponse;
+  alertThreshold?: number | null;
+  initialValues?: RiskCalculatorInitialValues;
   isBusy?: boolean;
   error?: Error | null;
 }
+
+interface DemoPreset {
+  label: string;
+  workflow: string;
+  trigger: string;
+  author: string;
+  files: string;
+  lines: string;
+  queue: string;
+  deps: boolean;
+  ci: boolean;
+}
+
+const DEMO_PRESETS: DemoPreset[] = [
+  {
+    label: "Routine small PR",
+    workflow: "unit-tests",
+    trigger: "pull_request",
+    author: "dev-01",
+    files: "2",
+    lines: "28",
+    queue: "1",
+    deps: false,
+    ci: false,
+  },
+  {
+    label: "Dependency upgrade",
+    workflow: "package-audit",
+    trigger: "pull_request",
+    author: "dependabot[bot]",
+    files: "5",
+    lines: "340",
+    queue: "3",
+    deps: true,
+    ci: false,
+  },
+  {
+    label: "High-churn queue spike",
+    workflow: "integration-tests",
+    trigger: "push",
+    author: "dev-04",
+    files: "18",
+    lines: "1240",
+    queue: "14",
+    deps: true,
+    ci: true,
+  },
+];
 
 export function RiskCalculator({
   repos,
   onPredict,
   result,
+  alertThreshold = null,
+  initialValues,
   isBusy = false,
   error = null,
 }: RiskCalculatorProps) {
   const defaultRepo = repos[0] ?? "stable";
-  const [repo, setRepo] = useState(defaultRepo);
-  const [workflow, setWorkflow] = useState("ci");
-  const [trigger, setTrigger] = useState("pull_request");
-  const [author, setAuthor] = useState("dev-01");
-  const [filesChanged, setFilesChanged] = useState("6");
-  const [linesChanged, setLinesChanged] = useState("180");
-  const [queueDepth, setQueueDepth] = useState("3");
-  const [touchesDeps, setTouchesDeps] = useState(false);
-  const [touchesCi, setTouchesCi] = useState(false);
+  const [repo, setRepo] = useState(initialValues?.repo || defaultRepo);
+  const [workflow, setWorkflow] = useState(initialValues?.workflow || "ci");
+  const [trigger, setTrigger] = useState(initialValues?.trigger || "pull_request");
+  const [author, setAuthor] = useState(initialValues?.author || "dev-01");
+  const [filesChanged, setFilesChanged] = useState(initialValues?.files || "6");
+  const [linesChanged, setLinesChanged] = useState(initialValues?.lines || "180");
+  const [queueDepth, setQueueDepth] = useState(initialValues?.queue || "3");
+  const [touchesDeps, setTouchesDeps] = useState(initialValues?.deps ?? false);
+  const [touchesCi, setTouchesCi] = useState(initialValues?.ci ?? false);
+
+  useEffect(() => {
+    if (!initialValues?.repo && repos.length > 0 && !repos.includes(repo)) {
+      setRepo(repos[0]);
+    }
+  }, [initialValues?.repo, repos, repo]);
+
+  const buildRequest = (overrides?: Partial<AdHocPredictRequest>): AdHocPredictRequest => ({
+    repo: overrides?.repo ?? (repo || defaultRepo),
+    workflow_name: overrides?.workflow_name ?? (workflow.trim() || "ci"),
+    trigger_type: overrides?.trigger_type ?? trigger,
+    author: overrides?.author ?? (author.trim() || "dev-01"),
+    files_changed: overrides?.files_changed ?? Math.max(1, parseInt(filesChanged, 10) || 1),
+    lines_changed: overrides?.lines_changed ?? Math.max(0, parseInt(linesChanged, 10) || 0),
+    touches_dependencies: overrides?.touches_dependencies ?? (touchesDeps ? 1 : 0),
+    touches_ci_config: overrides?.touches_ci_config ?? (touchesCi ? 1 : 0),
+    queue_depth_at_start: overrides?.queue_depth_at_start ?? Math.max(0, parseInt(queueDepth, 10) || 0),
+  });
+
+  const applyPreset = (preset: DemoPreset) => {
+    const activeRepo = repos.includes(repo) ? repo : defaultRepo;
+    setRepo(activeRepo);
+    setWorkflow(preset.workflow);
+    setTrigger(preset.trigger);
+    setAuthor(preset.author);
+    setFilesChanged(preset.files);
+    setLinesChanged(preset.lines);
+    setQueueDepth(preset.queue);
+    setTouchesDeps(preset.deps);
+    setTouchesCi(preset.ci);
+    onPredict(
+      buildRequest({
+        repo: activeRepo,
+        workflow_name: preset.workflow,
+        trigger_type: preset.trigger,
+        author: preset.author,
+        files_changed: parseInt(preset.files, 10),
+        lines_changed: parseInt(preset.lines, 10),
+        touches_dependencies: preset.deps ? 1 : 0,
+        touches_ci_config: preset.ci ? 1 : 0,
+        queue_depth_at_start: parseInt(preset.queue, 10),
+      }),
+    );
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onPredict({
-      repo: repo || defaultRepo,
-      workflow_name: workflow.trim() || "ci",
-      trigger_type: trigger,
-      author: author.trim() || "dev-01",
-      files_changed: Math.max(1, parseInt(filesChanged, 10) || 1),
-      lines_changed: Math.max(0, parseInt(linesChanged, 10) || 0),
-      touches_dependencies: touchesDeps ? 1 : 0,
-      touches_ci_config: touchesCi ? 1 : 0,
-      queue_depth_at_start: Math.max(0, parseInt(queueDepth, 10) || 0),
-    });
+    onPredict(buildRequest());
   };
 
-  const repoOptions = (repos.length ? repos : ["stable", "risky-deps", "flaky-workflows"]).map((r) => ({
-    value: r,
-    label: r,
-  }));
+  const repoList = repos.length ? repos : ["stable", "risky-deps", "flaky-workflows"];
+  const allRepos = repo && !repoList.includes(repo) ? [repo, ...repoList] : repoList;
+  const repoOptions = allRepos.map((r) => ({ value: r, label: r }));
+  const effectiveThreshold = result?.alert_threshold ?? alertThreshold;
+  const topSignal = result?.signals[0];
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -60,8 +160,25 @@ export function RiskCalculator({
         title="Pre-run inputs"
         description="Estimate failure risk from metadata known before a build starts. Nothing is stored."
       >
+        <div className="mb-4 border-b border-rule pb-4">
+          <p className="mb-2 text-sm text-muted">Try a preset</p>
+          <div className="flex flex-wrap gap-2">
+            {DEMO_PRESETS.map((preset) => (
+              <Button
+                key={preset.label}
+                type="button"
+                variant="secondary"
+                disabled={isBusy}
+                onClick={() => applyPreset(preset)}
+              >
+                {preset.label}
+              </Button>
+            ))}
+          </div>
+        </div>
         <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
           <SelectField
+            stacked
             label="Repository"
             name="calc-repo"
             value={repo}
@@ -69,6 +186,7 @@ export function RiskCalculator({
             options={repoOptions}
           />
           <SelectField
+            stacked
             label="Trigger"
             name="calc-trigger"
             value={trigger}
@@ -77,6 +195,7 @@ export function RiskCalculator({
               { value: "pull_request", label: "Pull request" },
               { value: "push", label: "Push" },
               { value: "schedule", label: "Schedule" },
+              { value: "pull_request_target", label: "Pull request target" },
             ]}
           />
           <div>
@@ -181,17 +300,26 @@ export function RiskCalculator({
         <Panel title="Estimated risk">
           {result ? (
             <div>
-              <div className="num font-outlier text-display text-cool" aria-label={`${formatPercent(result.probability)} chance of failure`}>
-                {formatPercent(result.probability)}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="num font-outlier text-display text-cool" aria-label={`${formatPercent(result.probability)} chance of failure`}>
+                  {formatPercent(result.probability)}
+                </div>
+                {effectiveThreshold !== null && effectiveThreshold !== undefined && (
+                  <Badge tone={result.probability >= effectiveThreshold ? "bad" : "ok"}>
+                    {result.probability >= effectiveThreshold
+                      ? `Would trigger alert (>= ${formatPercent(effectiveThreshold)})`
+                      : `Below alert threshold (${formatPercent(effectiveThreshold)})`}
+                  </Badge>
+                )}
               </div>
-              <p className="mt-1 text-sm text-ink-2">
+              <p className="mt-2 text-sm text-ink-2">
                 {riskBand(result.probability).label} risk, scored by{" "}
                 <span className="num font-outlier">{result.model_version}</span>.
               </p>
             </div>
           ) : (
             <p className="text-sm text-muted">
-              Enter pre-run commit details and choose Estimate risk to inspect the active model’s score.
+              Choose a preset or enter pre-run commit details and select Estimate risk to inspect the active model’s score.
             </p>
           )}
         </Panel>
@@ -200,6 +328,11 @@ export function RiskCalculator({
             title="Top signals"
             description="How much each input moved the score compared with a typical run."
           >
+            {topSignal && (
+              <p className="mb-4 text-sm text-ink-2">
+                Strongest signal: {featureLabel(topSignal.feature)} ({formatEffect(topSignal.effect)} compared with typical).
+              </p>
+            )}
             <SignalList signals={result.signals} />
           </Panel>
         )}

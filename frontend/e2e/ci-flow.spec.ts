@@ -13,8 +13,10 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
     // 1. Navigate to runs page
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
 
     // 2. Generate dataset
+    await page.getByText("Sandbox tools").click();
     const generateBtn = page.getByRole("button", { name: "Generate dataset" });
     await expect(generateBtn).toBeVisible();
     await generateBtn.click();
@@ -59,18 +61,19 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
     await expect(page.getByRole("heading", { name: "Outcome" })).toBeVisible();
     await expect(page.getByText("Result", { exact: true })).toBeVisible();
 
-    // 7. See it on the tracker
-    await page.getByRole("link", { name: "Tracker" }).click();
-    await expect(page).toHaveURL("/tracker");
-    await expect(page.getByRole("heading", { name: "Prediction tracker" })).toBeVisible();
+    // 7. See it on Monitor -> Live accuracy
+    await page.getByRole("link", { name: "Monitor" }).click();
+    await expect(page).toHaveURL(/\/monitor/);
+    await expect(page.getByRole("heading", { name: "Monitor" })).toBeVisible();
     await expect(page.locator(`table tbody a[href="/runs/${runId}"]`)).toBeVisible();
-    await expect(page.getByText("Scored and finished")).toBeVisible();
+    await expect(page.getByText("Scored & finished")).toBeVisible();
 
     // 8. Train the weak model and see it rejected
     await page.getByRole("link", { name: "Models" }).click();
-    await expect(page).toHaveURL("/models");
+    await expect(page).toHaveURL(/\/models/);
     await expect(page.getByRole("heading", { name: "Models" })).toBeVisible();
 
+    await page.getByText("Train or test weak candidate").click();
     await page.getByLabel("Candidate").selectOption("weak_stump");
     const trainBtn = page.getByRole("button", { name: "Train and run gate" });
     await trainBtn.click();
@@ -83,7 +86,9 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
     // Verify promotion gate rejection reason
     await expect(page.getByText("The candidate was rejected.")).toBeVisible();
 
-    // 9. Run the seed sweep and see the table
+    // 9. Switch to Research tab, run the seed sweep and see the table
+    await page.getByRole("button", { name: "Research" }).click();
+    await expect(page).toHaveURL(/tab=research/);
     const sweepBtn = page.getByRole("button", { name: "Run sweep" });
     await expect(sweepBtn).toBeVisible();
     await sweepBtn.click();
@@ -98,7 +103,7 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
     await expect(page.getByText(/Promotion gate passed on/i)).toBeVisible();
   });
 
-  test("screenshot checks at 1280 and 375 pixels wide for Runs, Run detail, Models, and Tracker", async ({
+  test("screenshot checks at 1280 and 375 pixels wide for Runs, Run detail, Risk check, Monitor, and Models", async ({
     page,
   }) => {
     fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -107,8 +112,8 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
       { name: "runs", path: "/", readySelector: "h1:has-text('Runs')" },
       { name: "run-detail", path: "/runs/1", readySelector: "h1:has-text('Run 1')" },
       { name: "models", path: "/models", readySelector: "h1:has-text('Models')" },
-      { name: "tracker", path: "/tracker", readySelector: "h1:has-text('Prediction tracker')" },
-      { name: "integrations", path: "/integrations", readySelector: "h1:has-text('Integrations')" },
+      { name: "monitor-accuracy", path: "/monitor?tab=accuracy", readySelector: "h1:has-text('Monitor')" },
+      { name: "monitor-integrations", path: "/monitor?tab=integrations", readySelector: "h1:has-text('Monitor')" },
       { name: "predict", path: "/predict", readySelector: "h1:has-text('Risk check')" },
     ];
 

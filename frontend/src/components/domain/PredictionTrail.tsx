@@ -18,7 +18,8 @@ export function PredictionTrail({ run }: { run: RunDetail }) {
             />
             <p className="text-ink">{e.label}</p>
             <p className="text-sm text-muted">
-              <span className="num font-outlier">{formatDateTime(e.at)}</span> on the {e.clock} clock
+              <span className="num font-outlier">{formatDateTime(e.at)} UTC</span>{" "}
+              ({e.clock === "simulated" ? "run timeline" : "platform clock"})
             </p>
           </li>
         ))}

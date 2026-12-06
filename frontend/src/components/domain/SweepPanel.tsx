@@ -101,7 +101,7 @@ export function SweepPanel({ query, sweep, onRunSweep, isBusy }: SweepPanelProps
         title="Seed sweep"
         description="Test-set scores on a time-ordered split over multiple seeds (mean ± spread), evaluated in memory."
         action={
-          query.data ? (
+          query.data && onRunSweep ? (
             <Button type="button" variant="secondary" busy={isBusy} onClick={onRunSweep}>
               Run sweep
             </Button>
@@ -117,9 +117,11 @@ export function SweepPanel({ query, sweep, onRunSweep, isBusy }: SweepPanelProps
               title="No seed sweep yet"
               body="Run an in-memory sweep across multiple seeds to compare baseline and candidate stability without database writes."
               action={
-                <Button type="button" variant="primary" busy={isBusy} onClick={onRunSweep}>
-                  Run sweep
-                </Button>
+                onRunSweep ? (
+                  <Button type="button" variant="primary" busy={isBusy} onClick={onRunSweep}>
+                    Run sweep
+                  </Button>
+                ) : undefined
               }
             />
           }
@@ -135,7 +137,7 @@ export function SweepPanel({ query, sweep, onRunSweep, isBusy }: SweepPanelProps
       title="Seed sweep"
       description="Test-set scores on a time-ordered split over multiple seeds (mean ± spread), evaluated in memory."
       action={
-        sweep ? (
+        sweep && onRunSweep ? (
           <Button type="button" variant="secondary" busy={isBusy} onClick={onRunSweep}>
             Run sweep
           </Button>
@@ -149,9 +151,11 @@ export function SweepPanel({ query, sweep, onRunSweep, isBusy }: SweepPanelProps
           title="No seed sweep yet"
           body="Run an in-memory sweep across multiple seeds to compare baseline and candidate stability without database writes."
           action={
-            <Button type="button" variant="primary" busy={isBusy} onClick={onRunSweep}>
-              Run sweep
-            </Button>
+            onRunSweep ? (
+              <Button type="button" variant="primary" busy={isBusy} onClick={onRunSweep}>
+                Run sweep
+              </Button>
+            ) : undefined
           }
         />
       )}

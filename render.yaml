@@ -20,8 +20,16 @@ services:
         value: "true"
       - key: CI_INTEL_ADMIN_TOKEN
         generateValue: true
+      - key: CI_INTEL_SESSION_SECRET
+        generateValue: true
       - key: CI_INTEL_GITHUB_WEBHOOK_SECRET
         generateValue: true
+      - key: CI_INTEL_GITHUB_CLIENT_ID
+        sync: false
+      - key: CI_INTEL_GITHUB_CLIENT_SECRET
+        sync: false
+      - key: CI_INTEL_ADMIN_GITHUB_LOGIN
+        sync: false
       - key: CI_INTEL_GITHUB_TOKEN
         sync: false
       - key: CI_INTEL_ENABLE_SCHEDULER

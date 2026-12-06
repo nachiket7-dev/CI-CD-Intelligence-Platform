@@ -80,6 +80,7 @@ class RunOut(BaseModel):
     branch: str | None = None
     html_url: str | None = None
     repo: str
+    workflow_id: str | None = None
     workflow_name: str
     trigger_type: str
     author: str
@@ -88,6 +89,9 @@ class RunOut(BaseModel):
     touches_dependencies: bool
     touches_ci_config: bool
     queue_depth_at_start: int
+    is_default_branch: bool = False
+    touches_tests: bool = False
+    docs_only: bool = False
     started_at: datetime
     status: RunStatus
     risk: float | None = None
@@ -258,6 +262,8 @@ class HealthOut(BaseModel):
     auth_required: bool = False
     connected_repos: int = 0
     active_model: str | None
+    active_model_source: str | None = None
+    active_model_threshold: float | None = None
     runs: RunCounts
     scenarios: list[str]
 
@@ -315,13 +321,53 @@ class BackgroundJobOut(BaseModel):
     finished_at: datetime | None = None
 
 
+class AuthUserOut(BaseModel):
+    github_user_id: int
+    login: str
+    avatar_url: str | None = None
+    workspace_slug: str
+
+
 class AuthSessionOut(BaseModel):
     auth_required: bool
     authenticated: bool
+    is_admin: bool = False
+    github_oauth_enabled: bool = False
+    user: AuthUserOut | None = None
+    active_workspace: str = "public"
 
 
 class LoginRequest(BaseModel):
     token: str = Field(..., min_length=1)
+
+
+class WorkspaceOut(BaseModel):
+    id: int
+    slug: str
+    name: str
+    model_mode: Literal["shared", "custom"]
+    github_login: str | None = None
+    avatar_url: str | None = None
+    webhook_url: str
+    webhook_secret: str | None = None
+    shared_model_version: str | None = None
+    custom_model_version: str | None = None
+    finished_github_runs: int = 0
+    min_custom_runs: int = 150
+    max_repos: int = 2
+    max_sync_limit: int = 400
+
+
+class WorkspaceUpdateRequest(BaseModel):
+    model_mode: Literal["shared", "custom"]
+
+
+class AvailableRepoOut(BaseModel):
+    full_name: str
+    private: bool
+    default_branch: str | None = None
+    html_url: str
+    updated_at: datetime | None = None
 
 
 class NumericDriftRow(BaseModel):

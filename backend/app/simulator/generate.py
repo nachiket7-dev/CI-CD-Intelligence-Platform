@@ -56,7 +56,7 @@ def simulate_scenario(
     started = pd.to_datetime(t0) + pd.to_timedelta(np.cumsum(gaps), unit="m")
     started = started.floor("s")
     hours = started.hour.to_numpy()
-    weekday = started.dayofweek.to_numpy()
+    weekday = started.day_of_week.to_numpy()
     peak = ((hours >= 9) & (hours <= 17) & (weekday < 5)).astype(float)
 
     weights = np.array([w.weight for w in wf], dtype=float)
@@ -112,6 +112,11 @@ def simulate_scenario(
         secs = wf[w].base_seconds * (1 + np.log1p(lines[i]) / 8.0) * dur_noise[i]
         duration[i] = max(20.0, secs * (dur_fail_scale[i] if failed[i] else 1.0))
 
+    run_attempt = 1 + (rng.random(n_runs) < 0.06).astype(int)
+    is_default_branch = ((trigger == "push") | (trigger == "schedule")).astype(int)
+    docs_only = ((files <= 2) & (deps == 0) & (ci_cfg == 0) & (rng.random(n_runs) < 0.08)).astype(int)
+    touches_tests = np.where(docs_only == 1, 0, (rng.random(n_runs) < 0.35).astype(int))
+
     frame = pd.DataFrame(
         {
             "repo": scenario.name,
@@ -123,6 +128,10 @@ def simulate_scenario(
             "touches_dependencies": deps,
             "touches_ci_config": ci_cfg,
             "queue_depth_at_start": queue,
+            "run_attempt": run_attempt,
+            "is_default_branch": is_default_branch,
+            "touches_tests": touches_tests,
+            "docs_only": docs_only,
             "started_at": started,
             "failed": failed,
             "duration_s": duration.round(1),

@@ -28,6 +28,14 @@ def _fmt_spread(val: dict[str, float | None] | None, decimals: int = 3) -> str:
     return f"{mean:.{decimals}f} ± {spread:.{decimals}f}"
 
 
+def _describe_delta(label: str, delta: float) -> str:
+    if delta < -0.0005:
+        return f"a {abs(delta):.4f} PR-AUC drop when removing {label} ({delta:+.4f})"
+    if delta > 0.0005:
+        return f"a {delta:+.4f} PR-AUC shift when removing {label} (remaining features absorbed its signal)"
+    return f"virtually no PR-AUC change when removing {label} ({delta:+.4f})"
+
+
 def _fmt_dec(val: float | None, decimals: int = 3) -> str:
     if val is None:
         return "not reached"
@@ -227,9 +235,9 @@ def generate_results_report(
 
     p2 = (
         f"The feature contract verification and ablation study confirm that every input feature is "
-        f"strictly known before run execution, with the ablation experiments demonstrating expected drops "
-        f"in discriminative performance when removing predictive groups like rolling workflow history "
-        f"({delta_wf:+.4f} PR-AUC) and queue/timing metrics ({delta_queue:+.4f} PR-AUC). Furthermore, "
+        f"strictly known before run execution, with the ablation experiments showing "
+        f"{_describe_delta('rolling workflow history', delta_wf)} and "
+        f"{_describe_delta('queue/timing metrics', delta_queue)}. Furthermore, "
         f"injecting the forbidden post-run duration field (`duration_s`) is caught loudly by the contract "
         f"checker and rejected by the promotion gate without silent bypass. What these numbers do not "
         f"support is immunity against real-world telemetry collection bugs or unmodeled external leakage "

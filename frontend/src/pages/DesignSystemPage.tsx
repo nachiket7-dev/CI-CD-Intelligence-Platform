@@ -12,6 +12,7 @@ import { RealDataPanel } from "@/components/domain/RealDataPanel";
 import { DriftPanel } from "@/components/domain/DriftPanel";
 import { RiskCalculator } from "@/components/domain/RiskCalculator";
 import { ThresholdChooser } from "@/components/domain/ThresholdChooser";
+import { WorkspaceModelSwitch } from "@/components/domain/WorkspaceModelSwitch";
 import { Badge, ModelStatusBadge, RunStatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, ErrorState } from "@/components/ui/DataState";
@@ -22,7 +23,14 @@ import { Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Stat, StatRow } from "@/components/ui/Stat";
 import { Table, TD, TH } from "@/components/ui/Table";
-import { SAMPLE_ABLATION, SAMPLE_DRIFT_REPORT, SAMPLE_REALDATA_REPORT, SAMPLE_REPORT, SAMPLE_SWEEP } from "@/lib/mocks";
+import {
+  SAMPLE_ABLATION,
+  SAMPLE_DRIFT_REPORT,
+  SAMPLE_REALDATA_REPORT,
+  SAMPLE_REPORT,
+  SAMPLE_SWEEP,
+  SAMPLE_WORKSPACE,
+} from "@/lib/mocks";
 import type { RunDetail } from "@/lib/types";
 
 /**
@@ -136,12 +144,20 @@ export function DesignSystemPage() {
             <Stat label="PR-AUC" value="0.349" tone="cool" note="Test period" />
             <Stat label="Runs" value="2,400" />
             <Stat label="Passed" value="1,950" tone="ok" />
-            <Stat label="Failed" value="450" tone="bad" />
+            <Stat label="Risk check" measured={false} value={<span className="text-accent">Score a PR</span>} note="Action link slot" />
           </StatRow>
           <div className="mt-5 space-y-2">
             <RiskCell risk={0.04} /><RiskCell risk={0.27} /><RiskCell risk={0.64} /><RiskCell risk={null} />
           </div>
           <div className="mt-6"><RiskReading run={SAMPLE} /></div>
+          <details className="mt-5 border-t border-rule pt-3">
+            <summary className="cursor-pointer text-sm font-medium text-ink-2 hover:text-ink">
+              Hairline collapsible disclosure
+            </summary>
+            <p className="mt-2 text-sm text-muted">
+              Secondary details, raw feature vectors, and setup forms stay folded behind a hairline divider until opened.
+            </p>
+          </details>
         </Section>
 
         <div className="grid gap-6 lg:grid-cols-2">
@@ -195,10 +211,10 @@ export function DesignSystemPage() {
         </Section>
 
         <Section title="Data drift panel">
-          <DriftPanel report={SAMPLE_DRIFT_REPORT} />
+          <DriftPanel report={SAMPLE_DRIFT_REPORT} onSimulateLive={() => undefined} onSimulateDrift={() => undefined} />
           <div className="mt-6 border-t border-rule pt-4">
             <h3 className="mb-2 text-sm text-muted">Empty state</h3>
-            <DriftPanel report={null} />
+            <DriftPanel report={null} onSimulateLive={() => undefined} onSimulateDrift={() => undefined} />
           </div>
         </Section>
 
@@ -209,6 +225,29 @@ export function DesignSystemPage() {
             value={designThreshold}
             onChange={setDesignThreshold}
           />
+        </Section>
+
+        <Section title="Prediction model source">
+          <WorkspaceModelSwitch
+            workspace={SAMPLE_WORKSPACE}
+            canEdit
+            onSelectMode={() => undefined}
+            onTrainCustom={() => undefined}
+          />
+          <div className="mt-6 border-t border-rule pt-5">
+            <h3 className="mb-3 text-sm text-muted">Custom model ready</h3>
+            <WorkspaceModelSwitch
+              workspace={{
+                ...SAMPLE_WORKSPACE,
+                model_mode: "custom",
+                finished_github_runs: 185,
+                custom_model_version: "v002-hist_gb",
+              }}
+              canEdit
+              onSelectMode={() => undefined}
+              onTrainCustom={() => undefined}
+            />
+          </div>
         </Section>
 
         <Section title="Table">
@@ -310,10 +349,12 @@ export function DesignSystemPage() {
         <Section title="Pre-run risk calculator">
           <RiskCalculator
             repos={["acme/web-platform", "stable", "risky-deps"]}
+            alertThreshold={0.45}
             onPredict={() => undefined}
             result={{
               probability: 0.42,
               model_version: "v001-hist_gb",
+              alert_threshold: 0.45,
               signals: SAMPLE.prediction!.signals,
               features: {},
             }}

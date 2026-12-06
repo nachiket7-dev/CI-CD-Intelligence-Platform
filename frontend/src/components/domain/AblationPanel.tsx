@@ -6,7 +6,7 @@ import { DataState, EmptyState } from "@/components/ui/DataState";
 import { Panel } from "@/components/ui/Panel";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Table, TD, TH } from "@/components/ui/Table";
-import { formatDecimal, formatSpread } from "@/lib/format";
+import { featureLabel, formatDecimal, formatSpread } from "@/lib/format";
 import type { AblationReport, MetricSpread } from "@/lib/types";
 
 function formatDeltaSpread(metric: MetricSpread | null | undefined, digits = 3): string {
@@ -41,7 +41,7 @@ export function AblationTable({ ablation }: { ablation: AblationReport }) {
             <tr key={group.group_id}>
               <TD>
                 <div className="text-ink">Removed: {group.name}</div>
-                <div className="text-sm text-muted">{group.features.join(", ")}</div>
+                <div className="text-sm text-muted">{group.features.map(featureLabel).join(", ")}</div>
               </TD>
               <TD className="num text-right font-outlier">{formatSpread(group.pr_auc, 3)}</TD>
               <TD className="num text-right font-outlier">{formatDeltaSpread(group.delta_pr_auc, 3)}</TD>
@@ -56,8 +56,8 @@ export function AblationTable({ ablation }: { ablation: AblationReport }) {
           <p className="mb-3 text-sm text-muted">
             The post-run field <code className="text-ink">{leak.forbidden_field}</code> was deliberately injected into a copy of the pipeline to verify that safeguards fail loudly.
           </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-card border border-rule bg-paper p-3">
+          <div className="divide-y divide-rule border-t border-rule">
+            <div className="py-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-medium text-ink">Feature contract check</span>
                 <Badge tone={leak.contract_caught ? "ok" : "bad"}>
@@ -70,7 +70,7 @@ export function AblationTable({ ablation }: { ablation: AblationReport }) {
                   : "Contract failed to detect post-run field."}
               </p>
             </div>
-            <div className="rounded-card border border-rule bg-paper p-3">
+            <div className="py-3 pb-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-medium text-ink">Promotion gate</span>
                 <Badge tone={leak.gate_caught && !leak.gate_passed ? "ok" : "bad"}>
@@ -104,7 +104,7 @@ export function AblationPanel({ query, ablation, onRunAblation, isBusy }: Ablati
         title="Feature ablation and leakage test"
         description="Candidate PR-AUC when removing one feature group at a time, and verification that deliberate leakage is caught loudly."
         action={
-          query.data ? (
+          query.data && onRunAblation ? (
             <Button type="button" variant="secondary" busy={isBusy} onClick={onRunAblation}>
               Run ablation
             </Button>
@@ -120,9 +120,11 @@ export function AblationPanel({ query, ablation, onRunAblation, isBusy }: Ablati
               title="No ablation study yet"
               body="Retrain the candidate with feature groups removed to measure each group's impact and verify leakage defences."
               action={
-                <Button type="button" variant="primary" busy={isBusy} onClick={onRunAblation}>
-                  Run ablation
-                </Button>
+                onRunAblation ? (
+                  <Button type="button" variant="primary" busy={isBusy} onClick={onRunAblation}>
+                    Run ablation
+                  </Button>
+                ) : undefined
               }
             />
           }
@@ -138,7 +140,7 @@ export function AblationPanel({ query, ablation, onRunAblation, isBusy }: Ablati
       title="Feature ablation and leakage test"
       description="Candidate PR-AUC when removing one feature group at a time, and verification that deliberate leakage is caught loudly."
       action={
-        ablation ? (
+        ablation && onRunAblation ? (
           <Button type="button" variant="secondary" busy={isBusy} onClick={onRunAblation}>
             Run ablation
           </Button>
@@ -152,9 +154,11 @@ export function AblationPanel({ query, ablation, onRunAblation, isBusy }: Ablati
           title="No ablation study yet"
           body="Retrain the candidate with feature groups removed to measure each group's impact and verify leakage defences."
           action={
-            <Button type="button" variant="primary" busy={isBusy} onClick={onRunAblation}>
-              Run ablation
-            </Button>
+            onRunAblation ? (
+              <Button type="button" variant="primary" busy={isBusy} onClick={onRunAblation}>
+                Run ablation
+              </Button>
+            ) : undefined
           }
         />
       )}

@@ -9,6 +9,8 @@ import type {
   AblationReport,
   AdHocPredictRequest,
   AlertDelivery,
+  AuthUser,
+  AvailableGitHubRepo,
   BackgroundJob,
   CandidateKind,
   DriftReport,
@@ -24,6 +26,8 @@ import type {
   Signal,
   SweepReport,
   Tracker,
+  Workspace,
+  WorkspaceModelMode,
 } from "./types";
 
 const wait = (ms = 220) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -54,12 +58,22 @@ interface MockRun extends Run {
   outcome: RunDetail["outcome"];
 }
 
-function scores(prAuc: number, brier: number, recall: number | null, n = 96, brierUncalibrated?: number): ModelScores {
+function scores(
+  prAuc: number,
+  brier: number,
+  recall: number | null,
+  n = 96,
+  brierUncalibrated?: number,
+  recallTop15: number | null = 0.42,
+  liftTop15: number | null = 2.8,
+): ModelScores {
   return {
     pr_auc: prAuc,
     brier,
     prevalence: 0.19,
     recall_at_precision: recall,
+    recall_at_top_15: recallTop15,
+    lift_at_top_15: liftTop15,
     precision_target: 0.5,
     n,
     brier_uncalibrated: brierUncalibrated ?? Math.round((brier + 0.007) * 10000) / 10000,
@@ -69,20 +83,26 @@ function scores(prAuc: number, brier: number, recall: number | null, n = 96, bri
 function makeModel(id: number, algo: Model["algo"], status: Model["status"]): Model {
   const weak = algo === "weak_stump";
   const candidate = weak
-    ? scores(0.19, 0.157, null, 96, 0.162)
-    : scores(0.35, 0.145, 0.14, 96, 0.152);
+    ? scores(0.19, 0.157, null, 96, 0.162, 0.16, 1.07)
+    : scores(0.35, 0.145, 0.14, 96, 0.152, 0.44, 2.93);
   const passed = !weak;
   return {
     id,
     version: `v${String(id).padStart(3, "0")}-${algo}`,
+    source: "simulator",
     algo,
     seed: 42,
     status,
+    alert_threshold: status === "active" ? 0.45 : null,
     created_at: iso(Date.now()),
     n_train: 2400,
     n_val: 800,
     n_test: 800,
-    metrics: { majority: scores(0.19, 0.157, null), logreg: scores(0.34, 0.148, 0.125), candidate },
+    metrics: {
+      majority: scores(0.19, 0.157, null, 96, undefined, 0.15, 1.0),
+      logreg: scores(0.34, 0.148, 0.125, 96, undefined, 0.38, 2.53),
+      candidate,
+    },
     gate: {
       passed,
       reason: passed ? "Passed all gate checks." : "Rejected: Candidate PR-AUC 0.190 vs best baseline (logreg) 0.340: gain -0.150, required +0.010.",
@@ -125,7 +145,11 @@ function addRun(startMs: number, pending: boolean): MockRun {
     lines_changed: lines,
     touches_dependencies: deps,
     touches_ci_config: rand() < 0.05,
+    touches_tests: rand() < 0.35,
+    docs_only: rand() < 0.08,
     queue_depth_at_start: Math.round(rand() * 9),
+    branch: "main",
+    commit_sha: `a1b2c3d${String(nextRunId).padStart(2, "0")}`,
     started_at: iso(startMs),
     status: pending ? "pending" : willFail ? "failed" : "passed",
     risk: null,
@@ -182,8 +206,8 @@ function score(run: MockRun) {
     },
   };
 }
-// A few earlier predictions so the tracker has something to show.
-runs.filter((r) => r.status !== "pending").slice(-18).forEach((r) => {
+// Enough earlier predictions so the tracker and reliability chart render in mock mode.
+runs.filter((r) => r.status !== "pending").slice(-24).forEach((r) => {
   score(r);
   r.prediction!.predicted_at = iso(BASE);
 });
@@ -245,13 +269,45 @@ function tracker(): Tracker {
     const sel = scored.filter((r) => r.prediction!.probability >= lo && r.prediction!.probability < hi);
     return { label, range: [lo, Math.min(hi, 1)] as [number, number], count: sel.length, failure_rate: sel.length ? sel.filter((r) => r.outcome!.failed).length / sel.length : null };
   };
+  const reliability =
+    scored.length >= 20
+      ? [
+          [0, 0.15],
+          [0.15, 0.25],
+          [0.25, 0.4],
+          [0.4, 1.01],
+        ]
+          .map(([lo, hi]) => {
+            const bin = scored.filter((r) => r.prediction!.probability >= lo && r.prediction!.probability < hi);
+            if (!bin.length) return null;
+            return {
+              mean_predicted: bin.reduce((s, r) => s + r.prediction!.probability, 0) / bin.length,
+              observed_rate: bin.filter((r) => r.outcome!.failed).length / bin.length,
+              count: bin.length,
+            };
+          })
+          .filter((x): x is { mean_predicted: number; observed_rate: number; count: number } => x !== null)
+      : [];
+  const threshold = models.find((m) => m.status === "active")?.alert_threshold ?? 0.45;
   return {
     n_scored: scored.length,
     n_awaiting: runs.filter((r) => !r.outcome && r.prediction).length,
     brier: scored.length ? brier : null,
-    reliability: [],
+    reliability,
     bands: [band("Low", 0, 0.2), band("Medium", 0.2, 0.5), band("High", 0.5, 1.01)],
-    recent: scored.slice(-12).reverse().map((r) => ({ run_id: r.id, probability: r.prediction!.probability, failed: r.outcome!.failed, predicted_at: r.prediction!.predicted_at, recorded_at: r.outcome!.recorded_at })),
+    recent: scored
+      .slice(-12)
+      .reverse()
+      .map((r) => ({
+        run_id: r.id,
+        probability: r.prediction!.probability,
+        failed: r.outcome!.failed,
+        predicted_at: r.prediction!.predicted_at,
+        recorded_at: r.outcome!.recorded_at,
+        repo: r.repo,
+        workflow_name: r.workflow_name,
+        alert_threshold: threshold,
+      })),
   };
 }
 
@@ -619,6 +675,50 @@ export const SAMPLE_DRIFT_REPORT: DriftReport = {
 };
 let latestDrift: DriftReport | null = SAMPLE_DRIFT_REPORT;
 let mockAuthenticated = true;
+let mockUser: AuthUser | null = null;
+let mockWorkspaceMode: WorkspaceModelMode = "shared";
+
+export const SAMPLE_WORKSPACE: Workspace = {
+  id: 2,
+  slug: "gh-octocat",
+  name: "octocat",
+  model_mode: "shared",
+  github_login: "octocat",
+  avatar_url: null,
+  webhook_url: "/api/webhooks/github/gh-octocat",
+  webhook_secret: "whsec_sample_8d7f6a5e4c3b2a10",
+  shared_model_version: "v001-hist_gb",
+  custom_model_version: null,
+  finished_github_runs: 48,
+  min_custom_runs: 150,
+  max_repos: 2,
+  max_sync_limit: 400,
+};
+
+export const SAMPLE_AVAILABLE_GITHUB_REPOS: AvailableGitHubRepo[] = [
+  {
+    full_name: "octocat/api-service",
+    private: false,
+    default_branch: "main",
+    html_url: "https://github.com/octocat/api-service",
+    updated_at: "2026-03-20T12:00:00",
+  },
+  {
+    full_name: "octocat/web-client",
+    private: false,
+    default_branch: "main",
+    html_url: "https://github.com/octocat/web-client",
+    updated_at: "2026-03-19T09:30:00",
+  },
+  {
+    full_name: "octocat/infra-configs",
+    private: false,
+    default_branch: "main",
+    html_url: "https://github.com/octocat/infra-configs",
+    updated_at: "2026-03-15T16:45:00",
+  },
+];
+
 const mockRepos: RepositoryIntegration[] = [
   {
     id: 1,
@@ -662,26 +762,96 @@ export async function mockRequest<T>(
   const p = url.pathname;
   const out = (value: unknown) => value as T;
 
-  if (method === "GET" && p === "/health")
+  if (method === "GET" && p === "/health") {
+    const active = models.find((m) => m.status === "active");
     return out({
       status: "ok",
       mode: "simulator",
       auth_required: false,
       connected_repos: mockRepos.length,
-      active_model: models.find((m) => m.status === "active")?.version ?? null,
+      active_model: active?.version ?? null,
+      active_model_source: active?.source ?? "simulator",
+      active_model_threshold: active?.alert_threshold ?? null,
       runs: counts(runs),
       scenarios: REPOS,
     });
+  }
 
   if (method === "GET" && p === "/auth/session")
-    return out({ auth_required: false, authenticated: mockAuthenticated });
+    return out({
+      auth_required: false,
+      authenticated: mockAuthenticated,
+      github_oauth_enabled: true,
+      user: mockUser,
+      active_workspace: mockUser ? "mine" : "public",
+    });
   if (method === "POST" && p === "/auth/login") {
     mockAuthenticated = true;
-    return out({ auth_required: false, authenticated: true });
+    return out({
+      auth_required: false,
+      authenticated: true,
+      github_oauth_enabled: true,
+      user: mockUser,
+      active_workspace: mockUser ? "mine" : "public",
+    });
   }
   if (method === "POST" && p === "/auth/logout") {
     mockAuthenticated = false;
-    return out({ auth_required: false, authenticated: false });
+    mockUser = null;
+    return out({
+      auth_required: false,
+      authenticated: false,
+      github_oauth_enabled: true,
+      user: null,
+      active_workspace: "public",
+    });
+  }
+
+  if (method === "GET" && p === "/workspaces/current") {
+    const ws = url.searchParams.get("workspace") ?? (mockUser ? "mine" : "public");
+    if (ws === "mine") {
+      return out({
+        ...SAMPLE_WORKSPACE,
+        slug: mockUser?.workspace_slug ?? SAMPLE_WORKSPACE.slug,
+        name: mockUser?.login ?? SAMPLE_WORKSPACE.name,
+        github_login: mockUser?.login ?? SAMPLE_WORKSPACE.github_login,
+        model_mode: mockWorkspaceMode,
+      });
+    }
+    return out({
+      id: 1,
+      slug: "public",
+      name: "Public Showcase",
+      model_mode: "shared",
+      github_login: null,
+      avatar_url: null,
+      webhook_url: "/api/webhooks/github/public",
+      webhook_secret: null,
+      shared_model_version: models.find((m) => m.status === "active")?.version ?? null,
+      custom_model_version: null,
+      finished_github_runs: 0,
+      min_custom_runs: 150,
+      max_repos: 10,
+      max_sync_limit: 400,
+    });
+  }
+
+  if (method === "PATCH" && p === "/workspaces/current") {
+    const nextMode = (body as { model_mode?: WorkspaceModelMode } | undefined)?.model_mode;
+    if (nextMode === "shared" || nextMode === "custom") {
+      mockWorkspaceMode = nextMode;
+    }
+    return out({
+      ...SAMPLE_WORKSPACE,
+      slug: mockUser?.workspace_slug ?? SAMPLE_WORKSPACE.slug,
+      name: mockUser?.login ?? SAMPLE_WORKSPACE.name,
+      github_login: mockUser?.login ?? SAMPLE_WORKSPACE.github_login,
+      model_mode: mockWorkspaceMode,
+    });
+  }
+
+  if (method === "GET" && p === "/integrations/github/available") {
+    return out(SAMPLE_AVAILABLE_GITHUB_REPOS);
   }
 
   if (method === "GET" && p === "/runs") {
@@ -733,6 +903,20 @@ export async function mockRequest<T>(
     const weak = algo === "weak_stump";
     const model = makeModel(Math.max(...models.map((m) => m.id)) + 1, algo, weak ? "rejected" : "candidate");
     models.unshift(model);
+    if (url.searchParams.get("wait") === "false") {
+      const job: BackgroundJob = {
+        id: mockJobs.length + 1,
+        kind: "train",
+        status: "succeeded",
+        payload: { candidate: algo },
+        result_ref: { model_id: model.id },
+        created_at: iso(Date.now()),
+        started_at: iso(Date.now()),
+        finished_at: iso(Date.now()),
+      };
+      mockJobs.unshift(job);
+      return out(job);
+    }
     return out(model);
   }
   const promote = p.match(/^\/models\/(\d+)\/promote$/);
@@ -760,6 +944,20 @@ export async function mockRequest<T>(
     const seedsCount = (body as { seeds?: number } | undefined)?.seeds ?? 5;
     const runsCount = (body as { runs_per_scenario?: number } | undefined)?.runs_per_scenario ?? 1000;
     latestSweep = makeMockSweep(candidateKind, seedsCount, runsCount);
+    if (url.searchParams.get("wait") === "false") {
+      const job: BackgroundJob = {
+        id: mockJobs.length + 1,
+        kind: "sweep",
+        status: "succeeded",
+        payload: { candidate: candidateKind },
+        result_ref: { sweep_id: latestSweep.id },
+        created_at: iso(Date.now()),
+        started_at: iso(Date.now()),
+        finished_at: iso(Date.now()),
+      };
+      mockJobs.unshift(job);
+      return out(job);
+    }
     return out(latestSweep);
   }
   if (method === "GET" && p === "/reports/ablation") {
@@ -771,6 +969,20 @@ export async function mockRequest<T>(
     const seedsCount = (body as { seeds?: number } | undefined)?.seeds ?? 5;
     const runsCount = (body as { runs_per_scenario?: number } | undefined)?.runs_per_scenario ?? 1000;
     latestAblation = makeMockAblation(candidateKind, seedsCount, runsCount);
+    if (url.searchParams.get("wait") === "false") {
+      const job: BackgroundJob = {
+        id: mockJobs.length + 1,
+        kind: "ablation",
+        status: "succeeded",
+        payload: { candidate: candidateKind },
+        result_ref: { ablation_id: latestAblation.id },
+        created_at: iso(Date.now()),
+        started_at: iso(Date.now()),
+        finished_at: iso(Date.now()),
+      };
+      mockJobs.unshift(job);
+      return out(job);
+    }
     return out(latestAblation);
   }
   if (method === "GET" && p === "/reports/realdata") {
@@ -878,6 +1090,8 @@ export async function mockRequest<T>(
     return out({
       probability,
       model_version: active?.version ?? "v001-hist_gb",
+      model_source: active?.source ?? "simulator",
+      alert_threshold: active?.alert_threshold ?? 0.45,
       signals,
       features: {
         repo: req.repo,

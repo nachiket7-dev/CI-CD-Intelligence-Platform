@@ -12,10 +12,16 @@ from .config import Settings
 from .db import Database
 from .ml.pipeline import CANDIDATE_KINDS
 from .realdata import run_and_save_realdata
-from .services_data import add_live_runs, simulate_into_db
+from .services_ablation import create_ablation
+from .services_data import (
+    add_live_runs,
+    ensure_public_workspace,
+    finish_from_simulator,
+    simulate_into_db,
+)
 from .services_models import predict_for_run, promote, train
 from .services_results import generate_results_report
-from .services_sweep import execute_sweep
+from .services_sweep import create_sweep, execute_sweep
 
 
 def sweep(args: argparse.Namespace) -> None:
@@ -58,9 +64,37 @@ def demo(args: argparse.Namespace) -> None:
         print(f"Trained {record.version}: {record.status}. {record.gate['reason']}")
         if record.status == "candidate":
             promote(session, record)
-            for run in add_live_runs(session, settings, 5, args.seed):
-                predict_for_run(session, settings, run)
-            print("Promoted it and added 5 scored live runs.")
+            if args.showcase:
+                scored_runs = add_live_runs(session, settings, 30, args.seed)
+                for run in scored_runs:
+                    predict_for_run(session, settings, run)
+                    finish_from_simulator(session, run)
+                drift_runs = add_live_runs(session, settings, 15, args.seed + 100, drift=True)
+                for run in drift_runs:
+                    predict_for_run(session, settings, run)
+                sweep_rec = create_sweep(
+                    session,
+                    settings,
+                    seeds=3,
+                    runs_per_scenario=min(args.runs, 500),
+                    candidate="hist_gb",
+                )
+                ablation_rec = create_ablation(
+                    session,
+                    settings,
+                    seeds=2,
+                    runs_per_scenario=min(args.runs, 500),
+                    candidate="hist_gb",
+                )
+                print(
+                    f"Promoted {record.version}, finished {len(scored_runs)} scored runs for Tracker, "
+                    f"added {len(drift_runs)} drifted live runs, and saved sweep #{sweep_rec.id} "
+                    f"+ ablation #{ablation_rec.id}."
+                )
+            else:
+                for run in add_live_runs(session, settings, 5, args.seed):
+                    predict_for_run(session, settings, run)
+                print("Promoted it and added 5 scored live runs.")
 
 
 def realdata_cli(args: argparse.Namespace) -> None:
@@ -131,11 +165,16 @@ def sync_github_cli(args: argparse.Namespace) -> None:
     settings = Settings.from_env()
     db = Database(settings.database_url)
     with db.session() as session:
+        ws = ensure_public_workspace(session)
         repo = session.scalar(
-            select(RepositoryIntegration).where(RepositoryIntegration.full_name == args.repo)
+            select(RepositoryIntegration).where(
+                RepositoryIntegration.workspace_id == ws.id,
+                RepositoryIntegration.full_name == args.repo,
+            )
         )
         if repo is None:
             repo = RepositoryIntegration(
+                workspace_id=ws.id,
                 provider="github",
                 full_name=args.repo,
                 enabled=True,
@@ -152,7 +191,52 @@ def sync_github_cli(args: argparse.Namespace) -> None:
             f"{summary['skipped']} skipped ({summary['total_fetched']} fetched)."
         )
         if args.train:
-            record = train(session, settings, args.candidate, args.seed, source="github")
+            record = train(session, settings, args.candidate, args.seed, source="github", workspace_id=ws.id)
+            print(f"Trained {record.version} (github): {record.status}. {record.gate['reason']}")
+            if record.status == "candidate":
+                promote(session, record)
+                print(f"Promoted {record.version} as active github model.")
+
+
+def reingest_github_cli(args: argparse.Namespace) -> None:
+    from sqlalchemy import delete, select
+
+    from .integrations.github import is_ignored_run_fields, sync_repository_runs
+    from .orm import AlertDelivery, Outcome, Prediction, RepositoryIntegration, Run
+
+    settings = Settings.from_env()
+    db = Database(settings.database_url)
+    with db.session() as session:
+        ws = ensure_public_workspace(session)
+        if args.clean_bots:
+            gh_runs = list(
+                session.scalars(select(Run).where(Run.source == "github", Run.workspace_id == ws.id)).all()
+            )
+            bot_ids = [r.id for r in gh_runs if is_ignored_run_fields(r.trigger_type, r.workflow_name)]
+            if bot_ids:
+                session.execute(delete(AlertDelivery).where(AlertDelivery.run_id.in_(bot_ids)))
+                session.execute(delete(Prediction).where(Prediction.run_id.in_(bot_ids)))
+                session.execute(delete(Outcome).where(Outcome.run_id.in_(bot_ids)))
+                session.execute(delete(Run).where(Run.id.in_(bot_ids)))
+                session.commit()
+            print(f"Removed {len(bot_ids)} bot/non-CI GitHub runs.")
+
+        repos = list(
+            session.scalars(
+                select(RepositoryIntegration)
+                .where(RepositoryIntegration.workspace_id == ws.id)
+                .order_by(RepositoryIntegration.id.asc())
+            ).all()
+        )
+        for repo in repos:
+            summary = sync_repository_runs(session, settings, repo, limit=args.limit)
+            print(
+                f"Re-synced {repo.full_name}: {summary['synced']} new, "
+                f"{summary['skipped']} skipped ({summary['total_fetched']} fetched)."
+            )
+
+        if args.train and repos:
+            record = train(session, settings, args.candidate, args.seed, source="github", workspace_id=ws.id)
             print(f"Trained {record.version} (github): {record.status}. {record.gate['reason']}")
             if record.status == "candidate":
                 promote(session, record)
@@ -177,6 +261,12 @@ def main() -> None:
     p = sub.add_parser("demo", help="fill the local database with a ready-to-use demo")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--runs", type=int, default=1000, help="runs per scenario")
+    p.add_argument(
+        "--showcase",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="populate tracker reliability, drift runs, sweep, and ablation reports",
+    )
     p.set_defaults(func=demo)
     p = sub.add_parser("realdata", help="evaluate on public real-world CI/CD dataset")
     p.add_argument("path", help="path to real data CSV file")
@@ -191,6 +281,16 @@ def main() -> None:
     p.add_argument("--candidate", choices=CANDIDATE_KINDS, default="hist_gb")
     p.add_argument("--seed", type=int, default=42)
     p.set_defaults(func=sync_github_cli)
+    p = sub.add_parser(
+        "reingest-github",
+        help="clean non-CI bot runs and re-sync connected GitHub repositories",
+    )
+    p.add_argument("--clean-bots", action="store_true", help="delete existing bot/non-CI GitHub runs first")
+    p.add_argument("--limit", type=int, default=300, help="maximum runs to fetch per repository")
+    p.add_argument("--train", action="store_true", help="retrain and promote github model after re-sync")
+    p.add_argument("--candidate", choices=CANDIDATE_KINDS, default="hist_gb")
+    p.add_argument("--seed", type=int, default=42)
+    p.set_defaults(func=reingest_github_cli)
     args = parser.parse_args()
     args.func(args)
 

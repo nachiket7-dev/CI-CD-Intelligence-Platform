@@ -30,6 +30,8 @@ export interface Run {
   lines_changed: number;
   touches_dependencies: boolean;
   touches_ci_config: boolean;
+  touches_tests?: boolean;
+  docs_only?: boolean;
   queue_depth_at_start: number;
   started_at: string;
   status: RunStatus;
@@ -86,6 +88,8 @@ export interface ModelScores {
   brier: number;
   prevalence: number;
   recall_at_precision: number | null;
+  recall_at_top_15?: number | null;
+  lift_at_top_15?: number | null;
   precision_target: number;
   n: number;
   brier_uncalibrated?: number;
@@ -131,13 +135,24 @@ export interface Report {
   generalisation?: GeneralisationRow[];
 }
 
+export interface TrackerRecentRun {
+  run_id: number;
+  probability: number;
+  failed: boolean;
+  predicted_at: string;
+  recorded_at: string;
+  repo?: string;
+  workflow_name?: string;
+  alert_threshold?: number | null;
+}
+
 export interface Tracker {
   n_scored: number;
   n_awaiting: number;
   brier: number | null;
   reliability: { mean_predicted: number; observed_rate: number; count: number }[];
   bands: { label: string; range: [number, number]; count: number; failure_rate: number | null }[];
-  recent: { run_id: number; probability: number; failed: boolean; predicted_at: string; recorded_at: string }[];
+  recent: TrackerRecentRun[];
 }
 
 export interface Health {
@@ -146,14 +161,20 @@ export interface Health {
   auth_required?: boolean;
   connected_repos?: number;
   active_model: string | null;
+  active_model_source?: string | null;
+  active_model_threshold?: number | null;
   runs: RunCounts;
   scenarios: string[];
 }
+
+export type WorkspaceScope = "public" | "mine";
+export type WorkspaceModelMode = "shared" | "custom";
 
 export interface RunsQuery {
   status?: RunStatus;
   repo?: string;
   source?: string;
+  workspace?: WorkspaceScope;
   limit?: number;
   offset?: number;
 }
@@ -357,9 +378,56 @@ export interface BackgroundJob {
   finished_at?: string | null;
 }
 
+export function isBackgroundJob(value: unknown): value is BackgroundJob {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    "kind" in value &&
+    "status" in value &&
+    "payload" in value
+  );
+}
+
+export interface AuthUser {
+  github_user_id: number;
+  login: string;
+  avatar_url?: string | null;
+  workspace_slug: string;
+}
+
 export interface AuthSession {
   auth_required: boolean;
   authenticated: boolean;
+  is_admin?: boolean;
+  github_oauth_enabled?: boolean;
+  user?: AuthUser | null;
+  active_workspace?: string;
+}
+
+export interface Workspace {
+  id: number;
+  slug: string;
+  name: string;
+  model_mode: WorkspaceModelMode;
+  github_login?: string | null;
+  avatar_url?: string | null;
+  webhook_url: string;
+  webhook_secret?: string | null;
+  shared_model_version?: string | null;
+  custom_model_version?: string | null;
+  finished_github_runs: number;
+  min_custom_runs: number;
+  max_repos: number;
+  max_sync_limit: number;
+}
+
+export interface AvailableGitHubRepo {
+  full_name: string;
+  private: boolean;
+  default_branch: string;
+  html_url: string;
+  updated_at?: string | null;
 }
 
 export interface AdHocPredictRequest {
@@ -372,11 +440,16 @@ export interface AdHocPredictRequest {
   touches_dependencies: number;
   touches_ci_config: number;
   queue_depth_at_start: number;
+  run_attempt?: number;
+  touches_tests?: number;
+  docs_only?: number;
 }
 
 export interface AdHocPredictResponse {
   probability: number;
   model_version: string;
+  model_source?: string;
+  alert_threshold?: number | null;
   signals: Signal[];
   features: Record<string, number | string>;
 }

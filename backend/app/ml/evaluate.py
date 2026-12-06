@@ -12,8 +12,30 @@ THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5)
 
 def recall_at_precision(y_true: np.ndarray, p: np.ndarray, target: float) -> float | None:
     precision, recall, _ = precision_recall_curve(y_true, p)
+    if len(precision) <= 1:
+        return None
+    # Drop sklearn's terminal (precision=1.0, recall=0.0) sentinel point
+    precision, recall = precision[:-1], recall[:-1]
     ok = precision >= target
     return float(recall[ok].max()) if ok.any() else None
+
+
+def top_k_metrics(y_true: np.ndarray, p: np.ndarray, fraction: float = 0.15) -> tuple[float, float]:
+    """Return (recall_at_top_fraction, lift_at_top_fraction) over the top-scored fraction."""
+    n = len(y_true)
+    total_pos = int(np.sum(y_true == 1))
+    if n == 0 or total_pos == 0:
+        return 0.0, 0.0
+    k = max(1, int(np.ceil(fraction * n)))
+    if np.all(p == p[0]):
+        recall = float(k / n)
+        return recall, 1.0
+    top_idx = np.argsort(-p, kind="mergesort")[:k]
+    recall = float(np.sum(y_true[top_idx] == 1) / total_pos)
+    prevalence = float(total_pos / n)
+    top_rate = float(np.mean(y_true[top_idx] == 1))
+    lift = float(top_rate / prevalence) if prevalence > 0 else 0.0
+    return recall, lift
 
 
 def threshold_table(y_true: np.ndarray, p: np.ndarray) -> list[dict[str, float]]:
@@ -62,11 +84,14 @@ def reliability_points(y_true: np.ndarray, p: np.ndarray, bins: int = 8) -> list
 def score(y_true: np.ndarray, p: np.ndarray, precision_target: float) -> dict[str, Any]:
     y = np.asarray(y_true).astype(int)
     p = np.asarray(p, dtype=float)
+    recall_top_15, lift_top_15 = top_k_metrics(y, p, fraction=0.15)
     return {
         "pr_auc": float(average_precision_score(y, p)),
         "brier": float(brier_score_loss(y, p)),
         "prevalence": float(y.mean()),
         "recall_at_precision": recall_at_precision(y, p, precision_target),
+        "recall_at_top_15": recall_top_15,
+        "lift_at_top_15": lift_top_15,
         "precision_target": precision_target,
         "n": int(len(y)),
     }

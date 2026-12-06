@@ -6,6 +6,7 @@ import type {
   AdHocPredictResponse,
   AlertDelivery,
   AuthSession,
+  AvailableGitHubRepo,
   BackgroundJob,
   CandidateKind,
   DriftReport,
@@ -23,6 +24,9 @@ import type {
   SweepReport,
   SweepRequest,
   Tracker,
+  Workspace,
+  WorkspaceModelMode,
+  WorkspaceScope,
 } from "./types";
 
 /** Set VITE_USE_MOCKS=true (npm run dev:mock) to build UI without the backend running. */
@@ -56,13 +60,21 @@ async function request<T>(
     throw new ApiError(0, "Cannot reach the backend. Start it with `uvicorn app.main:app --reload` in backend/.");
   }
   if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const json = await res.json();
-      detail = typeof json.detail === "string" ? json.detail : JSON.stringify(json.detail);
-    } catch {
-      /* keep the status text */
+    let detail = "";
+    const text = await res.text().catch(() => "");
+    if (text) {
+      try {
+        const json = JSON.parse(text);
+        if (json && typeof json === "object" && "detail" in json && json.detail !== undefined) {
+          detail = typeof json.detail === "string" ? json.detail : JSON.stringify(json.detail);
+        } else {
+          detail = text.trim();
+        }
+      } catch {
+        detail = text.trim();
+      }
     }
+    detail = detail || res.statusText || `Request failed (${res.status})`;
     throw new ApiError(res.status, detail);
   }
   return res.json() as Promise<T>;
@@ -78,25 +90,38 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const api = {
-  health: () => request<Health>("GET", "/health"),
+  health: (workspace?: WorkspaceScope) => request<Health>("GET", `/health${query({ workspace })}`),
   runs: (q: RunsQuery) => request<RunList>("GET", `/runs${query({ ...q })}`),
-  run: (id: number) => request<RunDetail>("GET", `/runs/${id}`),
-  scoreRun: (id: number) => request<RunDetail>("POST", `/runs/${id}/predict`),
-  finishRun: (id: number) => request<RunDetail>("POST", `/runs/${id}/finish`),
+  run: (id: number, workspace?: WorkspaceScope) => request<RunDetail>("GET", `/runs/${id}${query({ workspace })}`),
+  scoreRun: (id: number, workspace?: WorkspaceScope) =>
+    request<RunDetail>("POST", `/runs/${id}/predict${query({ workspace })}`),
+  finishRun: (id: number, workspace?: WorkspaceScope) =>
+    request<RunDetail>("POST", `/runs/${id}/finish${query({ workspace })}`),
   simulate: (body: { runs_per_scenario?: number; seed?: number; pending?: number } = {}) =>
     request<RunCounts>("POST", "/simulate", body),
   liveRuns: (options: number | { count?: number; drift?: boolean } = 5) => {
     const body = typeof options === "number" ? { count: options } : options;
     return request<Run[]>("POST", "/simulate/live", body);
   },
-  models: (source?: string) => request<Model[]>("GET", `/models${query({ source })}`),
-  train: (candidate: CandidateKind, seed = 42, source = "simulator") =>
-    request<Model>("POST", "/models/train", { candidate, seed, source }),
-  promote: (id: number) => request<Model>("POST", `/models/${id}/promote`),
-  updateModelThreshold: (id: number, alert_threshold: number) =>
-    request<Model>("PATCH", `/models/${id}/threshold`, { alert_threshold }),
-  report: (modelId?: number) => request<Report>("GET", modelId ? `/reports/${modelId}` : "/reports/latest"),
-  tracker: (source?: string) => request<Tracker>("GET", `/tracker${query({ source })}`),
+  models: (source?: string, workspace?: WorkspaceScope) =>
+    request<Model[]>("GET", `/models${query({ source, workspace })}`),
+  train: (candidate: CandidateKind, seed = 42, source = "simulator", wait?: boolean, workspace?: WorkspaceScope) =>
+    request<Model | BackgroundJob>(
+      "POST",
+      `/models/train${query({ wait: wait === false ? "false" : undefined, workspace })}`,
+      { candidate, seed, source },
+    ),
+  promote: (id: number, workspace?: WorkspaceScope) =>
+    request<Model>("POST", `/models/${id}/promote${query({ workspace })}`),
+  updateModelThreshold: (id: number, alert_threshold: number, workspace?: WorkspaceScope) =>
+    request<Model>("PATCH", `/models/${id}/threshold${query({ workspace })}`, { alert_threshold }),
+  report: (modelId?: number, source?: string, workspace?: WorkspaceScope) =>
+    request<Report>(
+      "GET",
+      modelId ? `/reports/${modelId}${query({ workspace })}` : `/reports/latest${query({ source, workspace })}`,
+    ),
+  tracker: (source?: string, workspace?: WorkspaceScope) =>
+    request<Tracker>("GET", `/tracker${query({ source, workspace })}`),
   latestSweep: async () => {
     try {
       return await request<SweepReport | null>("GET", "/reports/sweeps/latest");
@@ -105,7 +130,12 @@ export const api = {
       throw err;
     }
   },
-  runSweep: (body: SweepRequest = {}) => request<SweepReport>("POST", "/reports/sweep", body),
+  runSweep: (body: SweepRequest = {}, wait?: boolean) =>
+    request<SweepReport | BackgroundJob>(
+      "POST",
+      `/reports/sweep${query({ wait: wait === false ? "false" : undefined })}`,
+      body,
+    ),
   latestAblation: async () => {
     try {
       return await request<AblationReport | null>("GET", "/reports/ablation");
@@ -114,7 +144,12 @@ export const api = {
       throw err;
     }
   },
-  runAblation: (body: AblationRequest = {}) => request<AblationReport>("POST", "/reports/ablation", body),
+  runAblation: (body: AblationRequest = {}, wait?: boolean) =>
+    request<AblationReport | BackgroundJob>(
+      "POST",
+      `/reports/ablation${query({ wait: wait === false ? "false" : undefined })}`,
+      body,
+    ),
   latestRealdata: async () => {
     try {
       return await request<RealDataReport | null>("GET", "/reports/realdata");
@@ -123,9 +158,12 @@ export const api = {
       throw err;
     }
   },
-  drift: async (recentRuns = 100, source?: string) => {
+  drift: async (recentRuns = 100, source?: string, workspace?: WorkspaceScope) => {
     try {
-      return await request<DriftReport | null>("GET", `/drift${query({ recent_runs: recentRuns, source })}`);
+      return await request<DriftReport | null>(
+        "GET",
+        `/drift${query({ recent_runs: recentRuns, source, workspace })}`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return null;
       throw err;
@@ -134,14 +172,23 @@ export const api = {
   authSession: () => request<AuthSession>("GET", "/auth/session"),
   login: (token: string) => request<AuthSession>("POST", "/auth/login", { token }),
   logout: () => request<AuthSession>("POST", "/auth/logout"),
-  repos: () => request<RepositoryIntegration[]>("GET", "/integrations/github/repos"),
-  createRepo: (body: RepositoryCreateRequest) =>
-    request<RepositoryIntegration>("POST", "/integrations/github/repos", body),
-  deleteRepo: (id: number) => request<{ status: string }>("DELETE", `/integrations/github/repos/${id}`),
-  syncRepo: (id: number, limit = 200) =>
-    request<BackgroundJob>("POST", `/integrations/github/repos/${id}/sync${query({ limit })}`),
-  alerts: (limit = 50) => request<AlertDelivery[]>("GET", `/alerts${query({ limit })}`),
-  job: (id: number) => request<BackgroundJob>("GET", `/jobs/${id}`),
-  predictAdHoc: (body: AdHocPredictRequest, source?: string) =>
-    request<AdHocPredictResponse>("POST", `/predict${query({ source })}`, body),
+  currentWorkspace: (workspace?: WorkspaceScope) =>
+    request<Workspace>("GET", `/workspaces/current${query({ workspace })}`),
+  updateWorkspaceMode: (model_mode: WorkspaceModelMode, workspace: WorkspaceScope = "mine") =>
+    request<Workspace>("PATCH", `/workspaces/current${query({ workspace })}`, { model_mode }),
+  availableGitHubRepos: () => request<AvailableGitHubRepo[]>("GET", "/integrations/github/available"),
+  repos: (workspace?: WorkspaceScope) =>
+    request<RepositoryIntegration[]>("GET", `/integrations/github/repos${query({ workspace })}`),
+  createRepo: (body: RepositoryCreateRequest, workspace?: WorkspaceScope) =>
+    request<RepositoryIntegration>("POST", `/integrations/github/repos${query({ workspace })}`, body),
+  deleteRepo: (id: number, workspace?: WorkspaceScope) =>
+    request<{ status: string }>("DELETE", `/integrations/github/repos/${id}${query({ workspace })}`),
+  syncRepo: (id: number, limit = 200, workspace?: WorkspaceScope) =>
+    request<BackgroundJob>("POST", `/integrations/github/repos/${id}/sync${query({ limit, workspace })}`),
+  alerts: (limit = 50, workspace?: WorkspaceScope) =>
+    request<AlertDelivery[]>("GET", `/alerts${query({ limit, workspace })}`),
+  job: (id: number, workspace?: WorkspaceScope) =>
+    request<BackgroundJob>("GET", `/jobs/${id}${query({ workspace })}`),
+  predictAdHoc: (body: AdHocPredictRequest, source?: string, workspace?: WorkspaceScope) =>
+    request<AdHocPredictResponse>("POST", `/predict${query({ source, workspace })}`, body),
 };

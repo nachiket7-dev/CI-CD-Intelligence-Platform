@@ -54,8 +54,15 @@ export const FEATURE_LABELS: Record<string, string> = {
   lines_changed: "Lines changed",
   touches_dependencies: "Changes dependencies",
   touches_ci_config: "Changes CI config",
+  touches_tests: "Changes tests",
+  docs_only: "Docs only",
+  run_attempt: "Run attempt",
+  is_default_branch: "Default branch",
+  is_bot_author: "Bot author",
   queue_depth_at_start: "Queue depth at start",
   workflow_fail_rate_recent: "Recent workflow failure rate",
+  repo_fail_rate_recent: "Recent repository failure rate",
+  workflow_failure_streak: "Workflow failure streak",
   hours_since_last_failure: "Hours since last failure",
   author_recent_fail_rate: "Author's recent failure rate",
   hour_of_day: "Hour of day",
@@ -64,12 +71,29 @@ export const FEATURE_LABELS: Record<string, string> = {
 
 export const featureLabel = (name: string) => FEATURE_LABELS[name] ?? name;
 
+export const triggerLabel = (trigger: string) => trigger.replace(/_/g, " ");
+
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export function formatFeatureValue(name: string, value: number | string): string {
   if (typeof value === "string") return value;
-  if (name === "touches_dependencies" || name === "touches_ci_config") return value ? "Yes" : "No";
-  if (name === "workflow_fail_rate_recent" || name === "author_recent_fail_rate") return formatPercent(value, 0);
+  if (
+    name === "touches_dependencies" ||
+    name === "touches_ci_config" ||
+    name === "touches_tests" ||
+    name === "docs_only" ||
+    name === "is_default_branch" ||
+    name === "is_bot_author"
+  ) {
+    return value ? "Yes" : "No";
+  }
+  if (
+    name === "workflow_fail_rate_recent" ||
+    name === "repo_fail_rate_recent" ||
+    name === "author_recent_fail_rate"
+  ) {
+    return formatPercent(value, 0);
+  }
   if (name === "hours_since_last_failure") return value >= 168 ? "over a week" : `${value.toFixed(1)} h`;
   if (name === "day_of_week") return DAYS[Math.round(value)] ?? String(value);
   if (name === "hour_of_day") return `${String(Math.round(value)).padStart(2, "0")}:00`;

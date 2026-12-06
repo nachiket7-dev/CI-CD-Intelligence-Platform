@@ -11,7 +11,8 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     CI_INTEL_STATIC_DIR=/app/static \
-    CI_INTEL_MODELS_DIR=/app/data/models
+    CI_INTEL_MODELS_DIR=/app/data/models \
+    CI_INTEL_SKIP_IMPORT_MIGRATE=true
 
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
@@ -21,4 +22,4 @@ COPY --from=frontend-builder /frontend/dist /app/static
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

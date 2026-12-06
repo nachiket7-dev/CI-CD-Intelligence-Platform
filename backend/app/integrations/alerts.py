@@ -61,9 +61,15 @@ def dispatch_alerts_for_prediction(
     *,
     pr_number: int | None = None,
     http_client: httpx.Client | None = None,
+    token_override: str | None = None,
 ) -> list[AlertDelivery]:
     """Dispatch alerts for a scored live run when probability meets or exceeds threshold."""
-    repo_cfg = db.scalar(select(RepositoryIntegration).where(RepositoryIntegration.full_name == run.repo))
+    repo_cfg = db.scalar(
+        select(RepositoryIntegration).where(
+            RepositoryIntegration.workspace_id == run.workspace_id,
+            RepositoryIntegration.full_name == run.repo,
+        )
+    )
     if repo_cfg is None or not repo_cfg.enabled:
         return []
 
@@ -113,7 +119,8 @@ def dispatch_alerts_for_prediction(
             )
 
         if repo_cfg.post_pr_comment and pr_number is not None:
-            if not settings.github_token:
+            gh_token = token_override or settings.github_token
+            if not gh_token:
                 deliveries.append(
                     AlertDelivery(
                         run_id=run.id,
@@ -129,13 +136,29 @@ def dispatch_alerts_for_prediction(
             else:
                 comment_url = f"https://api.github.com/repos/{run.repo}/issues/{pr_number}/comments"
                 headers = {
-                    "Authorization": f"Bearer {settings.github_token}",
+                    "Authorization": f"Bearer {gh_token}",
                     "Accept": "application/vnd.github+json",
                     "X-GitHub-Api-Version": "2022-11-28",
                 }
-                body = f"<!-- ci-intel-risk -->\n{message}"
+                marker = "<!-- ci-intel-risk -->"
+                body = f"{marker}\n{message}"
                 try:
-                    resp = client.post(comment_url, json={"body": body}, headers=headers, timeout=8.0)
+                    existing_id: int | None = None
+                    list_resp = client.get(
+                        comment_url, params={"per_page": 100}, headers=headers, timeout=8.0
+                    )
+                    if list_resp.status_code == 200:
+                        comments = list_resp.json()
+                        if isinstance(comments, list):
+                            for comment in comments:
+                                if marker in str(comment.get("body") or "") and comment.get("id") is not None:
+                                    existing_id = int(comment["id"])
+                                    break
+                    if existing_id is not None:
+                        patch_url = f"https://api.github.com/repos/{run.repo}/issues/comments/{existing_id}"
+                        resp = client.patch(patch_url, json={"body": body}, headers=headers, timeout=8.0)
+                    else:
+                        resp = client.post(comment_url, json={"body": body}, headers=headers, timeout=8.0)
                     status = "sent" if 200 <= resp.status_code < 300 else "failed"
                     detail = f"HTTP {resp.status_code}"
                 except Exception as exc:

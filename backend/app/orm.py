@@ -17,6 +17,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -28,16 +29,37 @@ class Base(DeclarativeBase):
     pass
 
 
+class Workspace(Base):
+    """Tenant workspace: id=1 ('public') is the showcase; signed-in GitHub users get 'gh-<id>'."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    github_user_id: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)
+    github_login: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    webhook_secret: Mapped[str] = mapped_column(String(128), default="", server_default="")
+    model_mode: Mapped[str] = mapped_column(String(16), default="shared", server_default="shared")
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class Run(Base):
     """One CI run, with only what is known when it starts."""
 
     __tablename__ = "runs"
     __table_args__ = (
-        UniqueConstraint("source", "external_run_id", "run_attempt", name="uq_runs_external_identity"),
-        Index("ix_runs_source_repo_started", "source", "repo", "started_at"),
+        UniqueConstraint(
+            "workspace_id", "source", "external_run_id", "run_attempt", name="uq_runs_ws_external_identity"
+        ),
+        Index("ix_runs_ws_source_repo_started", "workspace_id", "source", "repo", "started_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id"), default=1, server_default="1", index=True
+    )
     source: Mapped[str] = mapped_column(
         String(24), default="simulator", server_default="simulator", index=True
     )
@@ -48,6 +70,7 @@ class Run(Base):
     html_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     repo: Mapped[str] = mapped_column(String(80), index=True)
+    workflow_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     workflow_name: Mapped[str] = mapped_column(String(80))
     trigger_type: Mapped[str] = mapped_column(String(24))
     author: Mapped[str] = mapped_column(String(40))
@@ -56,6 +79,9 @@ class Run(Base):
     touches_dependencies: Mapped[int] = mapped_column(Integer)
     touches_ci_config: Mapped[int] = mapped_column(Integer)
     queue_depth_at_start: Mapped[int] = mapped_column(Integer)
+    is_default_branch: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    touches_tests: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    docs_only: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     started_at: Mapped[datetime] = mapped_column(DateTime, index=True)  # simulated or live UTC time
 
     outcome: Mapped[Outcome | None] = relationship(back_populates="run", uselist=False)
@@ -92,6 +118,9 @@ class ModelRecord(Base):
     __tablename__ = "models"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id"), default=1, server_default="1", index=True
+    )
     version: Mapped[str] = mapped_column(String(60), unique=True)
     source: Mapped[str] = mapped_column(
         String(24), default="simulator", server_default="simulator", index=True
@@ -110,6 +139,8 @@ class ModelRecord(Base):
     reference: Mapped[dict[str, Any]] = mapped_column(JSON)
     gate: Mapped[dict[str, Any]] = mapped_column(JSON)
     artifact_path: Mapped[str] = mapped_column(String(300))
+    artifact_bytes: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    artifact_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class Prediction(Base):
@@ -184,10 +215,16 @@ class RepositoryIntegration(Base):
     """Connected CI/CD repository (e.g. GitHub owner/repo) and alert settings."""
 
     __tablename__ = "repositories"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "full_name", name="uq_repositories_workspace_full_name"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id"), default=1, server_default="1", index=True
+    )
     provider: Mapped[str] = mapped_column(String(24), default="github", server_default="github")
-    full_name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(160), index=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     alert_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
     slack_webhook_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -203,6 +240,9 @@ class BackgroundJob(Base):
     __tablename__ = "background_jobs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workspaces.id"), nullable=True, default=1, server_default="1", index=True
+    )
     kind: Mapped[str] = mapped_column(String(32), index=True)
     status: Mapped[str] = mapped_column(String(24), index=True)  # queued|running|succeeded|failed
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)

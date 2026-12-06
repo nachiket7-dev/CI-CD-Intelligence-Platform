@@ -9,23 +9,28 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { RunStatusBadge } from "@/components/ui/Badge";
 import { SkeletonRows } from "@/components/ui/Skeleton";
+import { Stat, StatRow } from "@/components/ui/Stat";
 import { Table, TD, TH } from "@/components/ui/Table";
-import { formatDateTime } from "@/lib/format";
-import { useAuthSession, useLiveRuns, useRuns, useSimulate } from "@/lib/hooks";
+import { formatDateTime, formatPercent } from "@/lib/format";
+import { useHealth, useLiveRuns, useRuns, useSimulate } from "@/lib/hooks";
 import type { RunStatus } from "@/lib/types";
 import { useUrlState } from "@/lib/useUrlState";
+import { useWorkspace } from "@/lib/workspace";
 
 const PAGE_SIZE = 25;
 
 export function RunsPage() {
+  const health = useHealth();
+  const { workspace, canOperateWorkspace, hasUser } = useWorkspace();
   const [status, setStatus] = useUrlState("status", "all");
   const [repo, setRepo] = useUrlState("repo", "all");
-  const [source, setSource] = useUrlState("source", "all");
+  const [sourceParam, setSourceParam] = useUrlState("source", "");
   const [page, setPage] = useUrlState("page", "0");
+  const defaultSource = workspace === "mine" || health.data?.mode === "live" ? "github" : "all";
+  const source = sourceParam || defaultSource;
   const offset = Number(page) * PAGE_SIZE;
 
-  const session = useAuthSession();
-  const canOperate = !session.data?.auth_required || Boolean(session.data?.authenticated);
+  const canOperate = canOperateWorkspace;
 
   const runs = useRuns({
     status: status === "all" ? undefined : (status as RunStatus),
@@ -37,6 +42,9 @@ export function RunsPage() {
   const simulate = useSimulate();
   const live = useLiveRuns();
   const counts = runs.data?.counts;
+  const summaryCounts = counts ?? health.data?.runs;
+  const finishedCount = (summaryCounts?.passed ?? 0) + (summaryCounts?.failed ?? 0);
+  const failedCount = summaryCounts?.failed ?? 0;
 
   const change = (setter: (v: string) => void) => (v: string) => {
     setter(v);
@@ -53,23 +61,68 @@ export function RunsPage() {
             : "Every CI run, newest first. Pending runs are scored before they finish."
         }
         actions={
-          canOperate && source !== "github" ? (
-            <>
-              <Button onClick={() => live.mutate(5)} busy={live.isPending} disabled={!counts?.total}>
-                Add 5 live runs
-              </Button>
-              <Button variant="primary" onClick={() => simulate.mutate()} busy={simulate.isPending}>
-                Generate dataset
-              </Button>
-            </>
+          canOperate && workspace !== "mine" && source !== "github" && Boolean(counts?.total) ? (
+            <details className="text-right">
+              <summary className="inline-flex h-9 cursor-pointer list-none items-center rounded-pill border border-rule-2 px-3.5 text-sm font-medium text-ink hover:bg-paper-3 pointer-coarse:h-11">
+                Sandbox tools
+              </summary>
+              <div className="mt-2 flex flex-wrap justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => live.mutate(5)} busy={live.isPending}>
+                  Add 5 live runs
+                </Button>
+                <Button type="button" variant="secondary" onClick={() => simulate.mutate()} busy={simulate.isPending}>
+                  Generate dataset
+                </Button>
+              </div>
+            </details>
           ) : undefined
         }
       />
+      {hasUser && workspace === "public" && !canOperate && (
+        <p className="mb-4 text-sm text-muted">
+          Viewing Public showcase (read-only). Switch to My workspace in the header to manage your own runs and models.
+        </p>
+      )}
       {(simulate.isError || live.isError) && (
         <p role="alert" aria-live="assertive" className="mb-4 text-bad">
           {(simulate.error ?? live.error)?.message}
         </p>
       )}
+      <Panel className="mb-6">
+        <StatRow>
+          <Stat
+            label="Active model"
+            value={health.data?.active_model ?? "None"}
+            tone={health.data?.active_model ? "cool" : "ink"}
+            note={
+              health.data?.active_model_threshold != null
+                ? `Alert >= ${formatPercent(health.data.active_model_threshold)}`
+                : undefined
+            }
+          />
+          <Stat
+            label="Runs tracked"
+            value={summaryCounts ? summaryCounts.total.toLocaleString() : "—"}
+            note={summaryCounts?.pending ? `${summaryCounts.pending} running` : undefined}
+          />
+          <Stat
+            label="Failure rate"
+            value={finishedCount > 0 ? formatPercent(failedCount / finishedCount) : "n/a"}
+            tone={finishedCount > 0 && failedCount / finishedCount >= 0.25 ? "bad" : "ink"}
+            note={finishedCount > 0 ? `${failedCount} of ${finishedCount} finished` : undefined}
+          />
+          <Stat
+            label="Risk check"
+            measured={false}
+            value={
+              <Link to="/predict" className="text-accent hover:underline">
+                Score a PR
+              </Link>
+            }
+            note="Estimate before CI runs"
+          />
+        </StatRow>
+      </Panel>
       <Panel>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <FilterTabs
@@ -88,7 +141,7 @@ export function RunsPage() {
               label="Source"
               name="source"
               value={source}
-              onChange={(e) => change(setSource)(e.target.value)}
+              onChange={(e) => change(setSourceParam)(e.target.value)}
               options={[
                 { value: "all", label: "All sources" },
                 { value: "github", label: "GitHub Actions" },
@@ -114,16 +167,32 @@ export function RunsPage() {
               body={
                 counts?.total
                   ? "Clear a filter to see more runs."
-                  : "Generate a simulated dataset to get started. It takes a few seconds and needs no external service."
+                  : workspace === "mine"
+                    ? "Connect a GitHub repository under Monitor to sync workflow history and score new runs."
+                    : "Generate a simulated dataset to get started. It takes a few seconds and needs no external service."
               }
               action={
-                counts?.total ? (
-                  <Button onClick={() => { setStatus("all"); setRepo("all"); }}>Clear filters</Button>
-                ) : (
-                  <Button variant="primary" onClick={() => simulate.mutate()} busy={simulate.isPending}>
+                counts?.total || status !== "all" || repo !== "all" || source !== defaultSource ? (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setStatus("all");
+                      setRepo("all");
+                      setSourceParam("");
+                      setPage("0");
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                ) : workspace === "mine" ? (
+                  <Link to="/monitor?tab=integrations" className="text-sm font-medium text-accent hover:underline">
+                    Connect a repository
+                  </Link>
+                ) : canOperate ? (
+                  <Button type="button" variant="primary" onClick={() => simulate.mutate()} busy={simulate.isPending}>
                     Generate dataset
                   </Button>
-                )
+                ) : undefined
               }
             />
           }
