@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
@@ -20,6 +21,8 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
+    if os.getenv("CI_INTEL_DATABASE_URL"):
+        return normalize_database_url(Settings.from_env().database_url)
     url = config.get_main_option("sqlalchemy.url")
     if not url or url.startswith("driver://"):
         return normalize_database_url(Settings.from_env().database_url)
