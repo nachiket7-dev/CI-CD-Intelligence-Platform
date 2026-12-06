@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 from sklearn.metrics import average_precision_score, brier_score_loss, precision_recall_curve
 
-THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5)
+THRESHOLDS = (0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.3, 0.4, 0.5)
 
 
 def recall_at_precision(y_true: np.ndarray, p: np.ndarray, target: float) -> float | None:
@@ -48,10 +48,28 @@ def threshold_table(y_true: np.ndarray, p: np.ndarray) -> list[dict[str, float]]
                 "threshold": th,
                 "precision": tp / flagged.sum() if flagged.any() else 0.0,
                 "recall": tp / max(1.0, float(np.sum(y_true == 1))),
-                "flagged_share": float(flagged.mean()),
+                "flagged_share": float(flagged.mean()) if len(p) else 0.0,
             }
         )
     return rows
+
+
+def recommended_threshold(
+    y_true: np.ndarray,
+    p: np.ndarray,
+    precision_target: float = 0.5,
+    target_flagged: float = 0.15,
+) -> float:
+    """Return lowest evaluated threshold meeting precision_target, else a clamped top-flagged quantile."""
+    y = np.asarray(y_true).astype(int)
+    probs = np.asarray(p, dtype=float)
+    if len(probs) == 0:
+        return 0.15
+    for row in threshold_table(y, probs):
+        if row["flagged_share"] > 0 and row["precision"] >= precision_target:
+            return float(row["threshold"])
+    cutoff = float(np.quantile(probs, 1.0 - target_flagged))
+    return round(min(0.50, max(0.05, cutoff)), 2)
 
 
 def pr_curve_points(y_true: np.ndarray, p: np.ndarray, max_points: int = 60) -> list[dict[str, float]]:

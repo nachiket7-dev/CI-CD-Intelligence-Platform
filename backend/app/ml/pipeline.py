@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -109,6 +109,8 @@ class Experiment:
     gate: GateDecision
     model: CalibratedModel
     holdout_repo: str | None = None
+    recommended_threshold: float = 0.15
+    test_predictions: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _window(frame: pd.DataFrame, idx: pd.Index) -> dict[str, str]:
@@ -228,6 +230,33 @@ def run_experiment(
 
     violations = check_columns(X.columns)
     gate = evaluate_gate(metrics, violations, margin=gate_margin, brier_tolerance=brier_tolerance)
+    rec_threshold = evaluate.recommended_threshold(
+        y_te, probs_te["candidate"], precision_target=precision_target
+    )
+
+    test_predictions: list[dict[str, Any]] = []
+    if "id" in runs.columns and len(te) > 0:
+        te_rows = runs.loc[te, ["id", "repo", "workflow_name", "started_at", "failed"]].copy()
+        te_rows["probability"] = probs_te["candidate"]
+        te_rows = (
+            te_rows.dropna(subset=["id"])
+            .sort_values(["started_at", "id"], ascending=[False, False], kind="mergesort")
+            .head(200)
+        )
+        for row in te_rows.itertuples(index=False):
+            started_val = row.started_at
+            started_iso = started_val.isoformat() if hasattr(started_val, "isoformat") else str(started_val)
+            test_predictions.append(
+                {
+                    "run_id": int(row.id),
+                    "repo": str(row.repo),
+                    "workflow_name": str(row.workflow_name),
+                    "probability": float(row.probability),
+                    "failed": bool(row.failed),
+                    "started_at": started_iso,
+                }
+            )
+
     return Experiment(
         seed=seed,
         candidate_kind=candidate_kind,
@@ -248,6 +277,8 @@ def run_experiment(
         gate=gate,
         model=candidate,
         holdout_repo=holdout_repo,
+        recommended_threshold=rec_threshold,
+        test_predictions=test_predictions,
     )
 
 

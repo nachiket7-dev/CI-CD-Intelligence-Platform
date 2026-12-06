@@ -12,10 +12,16 @@ interface Props {
 
 /** The one container recipe: a hairline-bordered surface one step above the ground. Never nest panels. */
 export function Panel({ title, description, action, children, className }: Props) {
+  const hasBody = children !== undefined && children !== null && children !== false;
   return (
     <section className={cn("min-w-0 max-w-full rounded-card border border-rule bg-paper-2", className)}>
       {(title || action) && (
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-rule px-4 py-3">
+        <header
+          className={cn(
+            "flex flex-wrap items-start justify-between gap-3 px-4 py-3",
+            hasBody && "border-b border-rule",
+          )}
+        >
           <div className="min-w-0">
             {title && <h2>{title}</h2>}
             {description && <p className="mt-1 max-w-[60ch] text-sm text-muted">{description}</p>}
@@ -23,7 +29,7 @@ export function Panel({ title, description, action, children, className }: Props
           {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
         </header>
       )}
-      <div className="min-w-0 max-w-full p-4">{children}</div>
+      {hasBody && <div className="min-w-0 max-w-full p-4">{children}</div>}
     </section>
   );
 }

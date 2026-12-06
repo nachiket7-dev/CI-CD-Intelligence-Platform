@@ -85,3 +85,28 @@ def test_rare_event_gate_and_small_sample_calibration(frame):
     tiny.loc[290, "failed"] = True  # test positive
     exp = run_experiment(tiny, seed=3, candidate_kind="hist_gb")
     assert 0.0 <= exp.metrics["candidate"]["brier"] <= 1.0
+
+
+def test_threshold_grid_and_recommended_threshold():
+    import numpy as np
+
+    from app.ml.evaluate import THRESHOLDS, recommended_threshold, threshold_table
+
+    assert THRESHOLDS == (0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.3, 0.4, 0.5)
+
+    # Multiple thresholds (0.12, 0.15, 0.2, 0.3) meet precision >= 0.5 -> choose lowest (0.12)
+    y = np.array([0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1])
+    p = np.array([0.06, 0.06, 0.07, 0.08, 0.10, 0.10, 0.10, 0.12, 0.15, 0.20, 0.30])
+    table = threshold_table(y, p)
+    assert len(table) == len(THRESHOLDS)
+    assert recommended_threshold(y, p, precision_target=0.5) == 0.12
+
+    # Unattainable precision_target -> top-15% quantile rounded to 2 decimals & clamped to [0.05, 0.50]
+    y_rare = np.array([0] * 15 + [1] + [0] * 4)
+    p_rare = np.linspace(0.02, 0.21, 20)
+    rec = recommended_threshold(y_rare, p_rare, precision_target=0.8, target_flagged=0.15)
+    assert rec == round(float(np.quantile(p_rare, 0.85)), 2)
+
+    assert recommended_threshold(np.array([0, 0, 0, 0]), np.array([0.01, 0.02, 0.02, 0.03]), 0.5) == 0.05
+    assert recommended_threshold(np.array([0, 0, 0, 0]), np.array([0.60, 0.70, 0.80, 0.90]), 0.5) == 0.50
+    assert recommended_threshold(np.array([]), np.array([]), 0.5) == 0.15

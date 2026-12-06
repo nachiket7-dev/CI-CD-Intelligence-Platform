@@ -36,6 +36,7 @@ export interface Run {
   started_at: string;
   status: RunStatus;
   risk: number | null;
+  backtest_risk?: number | null;
   model_version: string | null;
 }
 
@@ -125,6 +126,16 @@ export interface GeneralisationRow {
   candidate_pr_auc: number;
 }
 
+export interface TestPredictionRow {
+  run_id: number;
+  repo: string;
+  workflow_name: string;
+  probability: number;
+  failed: boolean;
+  started_at: string;
+  predicted_at?: string;
+}
+
 export interface Report {
   model: Model;
   precision_target: number;
@@ -133,6 +144,7 @@ export interface Report {
   pr_curves: Record<"majority" | "logreg" | "candidate", { recall: number; precision: number }[]>;
   reliability: Record<"candidate" | "logreg", { mean_predicted: number; observed_rate: number; count: number }[]>;
   generalisation?: GeneralisationRow[];
+  test_predictions?: TestPredictionRow[];
 }
 
 export interface TrackerRecentRun {
@@ -174,6 +186,7 @@ export interface RunsQuery {
   status?: RunStatus;
   repo?: string;
   source?: string;
+  core_only?: boolean;
   workspace?: WorkspaceScope;
   limit?: number;
   offset?: number;
@@ -324,6 +337,7 @@ export interface CategoricalDriftRow {
 
 export interface DriftReport {
   model_version: string | null;
+  window_mode?: "live" | "eval_fallback";
   reference_window: { from: string; to: string };
   live_window: { from: string; to: string };
   n_reference: number;

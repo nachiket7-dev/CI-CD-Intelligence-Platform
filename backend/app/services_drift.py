@@ -22,6 +22,7 @@ def compute_drift(
     model_id: int | None = None,
     source: str | None = None,
     workspace_id: int | None = None,
+    allow_eval_fallback: bool = False,
 ) -> DriftReportOut:
     """Compute PSI, KS test and category share drift comparing training window to recent live runs."""
     ws_id = workspace_id if workspace_id is not None else ensure_public_workspace(db).id
@@ -74,6 +75,17 @@ def compute_drift(
         live_df = runs_df[runs_df["started_at"] > test_to]
     else:
         live_df = runs_df[runs_df["started_at"] > train_to]
+
+    window_mode = "live"
+    if live_df.empty and allow_eval_fallback:
+        if test_win and "from" in test_win and "to" in test_win:
+            test_from = pd.to_datetime(test_win["from"])
+            test_to = pd.to_datetime(test_win["to"])
+            live_df = runs_df[(runs_df["started_at"] >= test_from) & (runs_df["started_at"] <= test_to)]
+        else:
+            live_df = runs_df[runs_df["started_at"] > train_to]
+        if not live_df.empty:
+            window_mode = "eval_fallback"
 
     if live_df.empty:
         raise NotFound(
@@ -148,6 +160,7 @@ def compute_drift(
 
     return DriftReportOut(
         model_version=model.version,
+        window_mode=window_mode,
         reference_window={
             "from": ref_df["started_at"].min().isoformat(),
             "to": ref_df["started_at"].max().isoformat(),

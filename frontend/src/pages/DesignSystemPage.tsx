@@ -147,7 +147,7 @@ export function DesignSystemPage() {
             <Stat label="Risk check" measured={false} value={<span className="text-accent">Score a PR</span>} note="Action link slot" />
           </StatRow>
           <div className="mt-5 space-y-2">
-            <RiskCell risk={0.04} /><RiskCell risk={0.27} /><RiskCell risk={0.64} /><RiskCell risk={null} />
+            <RiskCell risk={0.04} /><RiskCell risk={0.27} /><RiskCell risk={0.64} /><RiskCell risk={null} backtestRisk={0.31} /><RiskCell risk={null} />
           </div>
           <div className="mt-6"><RiskReading run={SAMPLE} /></div>
           <details className="mt-5 border-t border-rule pt-3">

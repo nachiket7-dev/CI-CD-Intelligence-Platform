@@ -90,21 +90,30 @@ export function RealDataTable({ report }: { report: RealDataReport }) {
 interface RealDataPanelProps {
   query?: UseQueryResult<RealDataReport | null, Error>;
   report?: RealDataReport | null;
+  canOperate?: boolean;
 }
 
-function RealDataEmpty() {
+function RealDataEmpty({ canOperate = true }: { canOperate?: boolean }) {
   return (
     <div className="flex flex-col items-start gap-3 py-8">
       <h3>No real data check report yet</h3>
-      <p className="text-ink-2">
-        Run <code className="text-ink">python -m app.cli realdata &lt;path&gt;</code> with the Mendeley GitHub
-        Actions dataset to evaluate the model on real data.
-      </p>
+      {canOperate ? (
+        <p className="text-ink-2">
+          Run <code className="text-ink">python -m app.cli realdata &lt;path&gt;</code> with the Mendeley GitHub
+          Actions dataset to evaluate the model on real data.
+        </p>
+      ) : (
+        <p className="max-w-[60ch] text-ink-2">
+          This check evaluates the pipeline against the public Mendeley GitHub Actions failure dataset (GADFPD, 303,079
+          runs) under strict pre-run feature isolation without imputing unavailable fields. No benchmark report is
+          published in this workspace yet.
+        </p>
+      )}
     </div>
   );
 }
 
-export function RealDataPanel({ query, report }: RealDataPanelProps) {
+export function RealDataPanel({ query, report, canOperate = true }: RealDataPanelProps) {
   if (query) {
     return (
       <Panel
@@ -115,7 +124,7 @@ export function RealDataPanel({ query, report }: RealDataPanelProps) {
           query={query}
           skeleton={<SkeletonRows rows={4} label="Loading real data check" />}
           isEmpty={(d) => d === null}
-          empty={<RealDataEmpty />}
+          empty={<RealDataEmpty canOperate={canOperate} />}
         >
           {(data) => (data ? <RealDataTable report={data} /> : null)}
         </DataState>
@@ -128,7 +137,7 @@ export function RealDataPanel({ query, report }: RealDataPanelProps) {
       title="Real data check"
       description="Evaluation against the public GitHub Actions dataset with pre-run feature isolation and promotion gating."
     >
-      {report ? <RealDataTable report={report} /> : <RealDataEmpty />}
+      {report ? <RealDataTable report={report} /> : <RealDataEmpty canOperate={canOperate} />}
     </Panel>
   );
 }

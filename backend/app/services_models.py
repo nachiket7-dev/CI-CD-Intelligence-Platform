@@ -92,7 +92,7 @@ def train(
     public_ws = ensure_public_workspace(db)
     ws_id = workspace_id if workspace_id is not None else public_ws.id
     min_runs = MIN_RUNS if ws_id == public_ws.id else settings.workspace_min_train_runs
-    frame = finished_runs_frame(db, source=source, workspace_id=ws_id)
+    frame = finished_runs_frame(db, source=source, workspace_id=ws_id, include_ids=True)
     try:
         exp = run_experiment(
             frame,
@@ -151,6 +151,7 @@ def train(
         algo=candidate,
         seed=seed,
         status="candidate" if exp.gate.passed else "rejected",
+        alert_threshold=exp.recommended_threshold,
         created_at=utcnow(),
         n_train=exp.n_train,
         n_val=exp.n_val,
@@ -163,6 +164,7 @@ def train(
             "pr_curves": exp.pr_curves,
             "reliability": exp.reliability,
             "generalisation": generalisation,
+            "test_predictions": exp.test_predictions,
         },
         importances=exp.importances,
         reference=exp.reference,

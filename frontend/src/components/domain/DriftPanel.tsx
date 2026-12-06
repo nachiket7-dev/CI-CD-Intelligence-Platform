@@ -41,10 +41,16 @@ function driftExecutiveSummary(report: DriftReport): string {
 export function DriftTable({ report }: { report: DriftReport }) {
   const shiftedCount = report.numeric_features.filter((f) => f.status === "shifted").length;
   const watchCount = report.numeric_features.filter((f) => f.status === "watch").length;
+  const isEvalFallback = report.window_mode === "eval_fallback";
 
   return (
     <div className="space-y-6">
       <div className="border-b border-rule pb-5">
+        {isEvalFallback && (
+          <p className="mb-4 rounded-pill bg-paper-3 px-3 py-2 text-sm text-ink-2">
+            Evaluation window comparison: no newer runs have arrived after the model&apos;s evaluation split, so the test window is being compared against the training window.
+          </p>
+        )}
         <StatRow>
           <Stat
             label="Overall status"
@@ -58,7 +64,7 @@ export function DriftTable({ report }: { report: DriftReport }) {
             note={`${formatDateTime(report.reference_window.from)} to ${formatDateTime(report.reference_window.to)}`}
           />
           <Stat
-            label="Live runs"
+            label={isEvalFallback ? "Test window runs" : "Live runs"}
             value={report.n_live.toLocaleString()}
             note={`${formatDateTime(report.live_window.from)} to ${formatDateTime(report.live_window.to)}`}
           />
@@ -78,7 +84,7 @@ export function DriftTable({ report }: { report: DriftReport }) {
             <TH>Feature</TH>
             <TH className="text-right">PSI</TH>
             <TH className="text-right">Reference mean</TH>
-            <TH className="text-right">Live mean</TH>
+            <TH className="text-right">{isEvalFallback ? "Test mean" : "Live mean"}</TH>
             <TH>Status</TH>
             <TH>What to do about it</TH>
           </tr>

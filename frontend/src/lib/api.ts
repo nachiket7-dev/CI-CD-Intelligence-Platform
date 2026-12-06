@@ -80,7 +80,7 @@ async function request<T>(
   return res.json() as Promise<T>;
 }
 
-function query(params: Record<string, string | number | undefined>): string {
+function query(params: Record<string, string | number | boolean | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") search.set(key, String(value));
@@ -91,7 +91,14 @@ function query(params: Record<string, string | number | undefined>): string {
 
 export const api = {
   health: (workspace?: WorkspaceScope) => request<Health>("GET", `/health${query({ workspace })}`),
-  runs: (q: RunsQuery) => request<RunList>("GET", `/runs${query({ ...q })}`),
+  runs: (q: RunsQuery) =>
+    request<RunList>(
+      "GET",
+      `/runs${query({
+        ...q,
+        core_only: q.core_only ? "true" : undefined,
+      })}`,
+    ),
   run: (id: number, workspace?: WorkspaceScope) => request<RunDetail>("GET", `/runs/${id}${query({ workspace })}`),
   scoreRun: (id: number, workspace?: WorkspaceScope) =>
     request<RunDetail>("POST", `/runs/${id}/predict${query({ workspace })}`),
@@ -158,11 +165,21 @@ export const api = {
       throw err;
     }
   },
-  drift: async (recentRuns = 100, source?: string, workspace?: WorkspaceScope) => {
+  drift: async (
+    recentRuns = 100,
+    source?: string,
+    workspace?: WorkspaceScope,
+    allowEvalFallback = true,
+  ) => {
     try {
       return await request<DriftReport | null>(
         "GET",
-        `/drift${query({ recent_runs: recentRuns, source, workspace })}`,
+        `/drift${query({
+          recent_runs: recentRuns,
+          source,
+          workspace,
+          allow_eval_fallback: allowEvalFallback ? "true" : undefined,
+        })}`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return null;

@@ -27,6 +27,9 @@ import {
   SAMPLE_WORKSPACE,
 } from "@/lib/mocks";
 import { riskBand } from "@/lib/risk";
+import { ModelsPage } from "@/pages/ModelsPage";
+import { RunsPage } from "@/pages/RunsPage";
+import { TrackerView } from "@/pages/TrackerPage";
 
 function Harness({ fn, isEmpty }: { fn: () => Promise<string[]>; isEmpty?: (d: string[]) => boolean }) {
   const query = useQuery({ queryKey: ["t"], queryFn: fn });
@@ -118,6 +121,13 @@ describe("RiskCell", () => {
     expect(screen.getByText("64%")).toBeInTheDocument();
     expect(screen.getByText("High risk")).toBeInTheDocument();
   });
+  it("shows held-out backtest score with eval badge when live risk is null", () => {
+    render(<RiskCell risk={null} backtestRisk={0.31} />);
+    expect(screen.getByText("31%")).toBeInTheDocument();
+    expect(screen.getByText("eval")).toBeInTheDocument();
+    expect(screen.getByTitle("Held-out test evaluation score")).toBeInTheDocument();
+    expect(screen.queryByText("Not scored")).not.toBeInTheDocument();
+  });
 });
 
 describe("formatting", () => {
@@ -135,6 +145,9 @@ describe("formatting", () => {
     expect(formatFeatureValue("docs_only", 0)).toBe("No");
     expect(formatFeatureValue("day_of_week", 2)).toBe("Wednesday");
     expect(formatFeatureValue("hours_since_last_failure", 168)).toBe("over a week");
+    expect(formatFeatureValue("trigger_type", "pull_request")).toBe("Pull request");
+    expect(formatFeatureValue("trigger_type", "schedule")).toBe("Schedule");
+    expect(formatFeatureValue("trigger_type", "workflow_run")).toBe("Workflow run");
     expect(triggerLabel("pull_request_target")).toBe("pull request target");
   });
   it("bands match the backend tracker", () => {
@@ -240,6 +253,23 @@ describe("ThresholdChooser", () => {
     targetBtn.click();
     expect(chosen).toBe(0.5);
   });
+
+  it("shows Top-15% recommendation when no evaluated threshold reaches the strict 50% precision bar", () => {
+    render(
+      <ThresholdChooser
+        thresholds={[
+          { threshold: 0.05, precision: 0.14, recall: 0.72, flagged_share: 0.32 },
+          { threshold: 0.12, precision: 0.24, recall: 0.45, flagged_share: 0.15 },
+        ]}
+        precisionTarget={0.5}
+        value={0.12}
+        savedThreshold={0.12}
+        onChange={() => undefined}
+      />,
+    );
+    expect(screen.getByText(/Showing recommended Top-15% cutoff/i)).toBeInTheDocument();
+    expect(screen.getByText(/No evaluated cutoff reaches the strict 50% precision bar/i)).toBeInTheDocument();
+  });
 });
 
 describe("RealDataPanel", () => {
@@ -275,6 +305,13 @@ describe("RealDataPanel", () => {
     expect(screen.getByText("No real data check report yet")).toBeInTheDocument();
     expect(screen.getByText(/python -m app.cli realdata <path>/i)).toBeInTheDocument();
   });
+
+  it("hides local CLI instructions from signed-out visitors when canOperate is false", () => {
+    render(<RealDataPanel report={null} canOperate={false} />);
+    expect(screen.getByText("No real data check report yet")).toBeInTheDocument();
+    expect(screen.queryByText(/python -m app.cli/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Mendeley GitHub Actions failure dataset/i)).toBeInTheDocument();
+  });
 });
 
 describe("DriftPanel", () => {
@@ -309,6 +346,13 @@ describe("DriftPanel", () => {
     expect(screen.getByText("No live runs to compare")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add live runs" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Simulate drift" })).toBeInTheDocument();
+  });
+
+  it("renders eval_fallback banner and Test window runs label", () => {
+    render(<DriftTable report={{ ...SAMPLE_DRIFT_REPORT, window_mode: "eval_fallback" }} />);
+    expect(screen.getByText(/Evaluation window comparison:/i)).toBeInTheDocument();
+    expect(screen.getByText("Test window runs")).toBeInTheDocument();
+    expect(screen.getByText("Test mean")).toBeInTheDocument();
   });
 });
 
@@ -398,6 +442,74 @@ describe("IntegrationPanel & RiskCalculator", () => {
     expect(onPredict).toHaveBeenCalledWith(
       expect.objectContaining({
         repo: "acme/web-platform",
+        touches_dependencies: 1,
+      }),
+    );
+  });
+
+  it("avoids Low risk risk typo and supports GitHub presets plus recent run replay", () => {
+    const onPredict = vi.fn();
+    render(
+      <RiskCalculator
+        repos={["fastapi/fastapi", "pallets/flask"]}
+        source="github"
+        recentRuns={[
+          {
+            id: 404,
+            repo: "pallets/flask",
+            workflow_name: "Tests",
+            trigger_type: "pull_request",
+            author: "davidism",
+            files_changed: 4,
+            lines_changed: 112,
+            touches_dependencies: true,
+            touches_ci_config: false,
+            touches_tests: true,
+            docs_only: false,
+            run_attempt: 2,
+            queue_depth_at_start: 2,
+            started_at: "2026-03-10T11:00:00",
+            status: "failed",
+            risk: null,
+            backtest_risk: 0.42,
+            model_version: null,
+          },
+        ]}
+        alertThreshold={0.12}
+        onPredict={onPredict}
+        result={{
+          probability: 0.08,
+          model_version: "v003-hist_gb",
+          alert_threshold: 0.12,
+          signals: [
+            { feature: "trigger_type", value: "pull_request", typical: "push", effect: 0.01 },
+          ],
+          features: {},
+        }}
+      />,
+    );
+
+    expect(screen.queryByText(/Low risk risk/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Low risk, scored by/i)).toBeInTheDocument();
+    expect(screen.getByText(/This run: Pull request/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry + dependency spike" }));
+    expect(onPredict).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repo: "fastapi/fastapi",
+        workflow_name: "Test",
+        run_attempt: 2,
+        touches_dependencies: 1,
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Replay real recent run"), { target: { value: "404" } });
+    expect(onPredict).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        repo: "pallets/flask",
+        workflow_name: "Tests",
+        run_attempt: 2,
+        touches_tests: 1,
         touches_dependencies: 1,
       }),
     );
@@ -528,6 +640,36 @@ describe("GitHub auth, workspace switcher, model switch & repo importer", () => 
     expect(screen.queryByRole("link", { name: "Sign in with GitHub" })).not.toBeInTheDocument();
   });
 
+  it("always keeps Sign in with GitHub visible when a legacy operator cookie is active", async () => {
+    vi.spyOn(api, "authSession").mockResolvedValue({
+      auth_required: true,
+      authenticated: true,
+      is_admin: true,
+      github_oauth_enabled: true,
+      user: null,
+      active_workspace: "public",
+    });
+    vi.spyOn(api, "health").mockResolvedValue({
+      status: "ok",
+      mode: "live",
+      auth_required: true,
+      connected_repos: 2,
+      active_model: "v003-hist_gb",
+      runs: { total: 10, pending: 0, passed: 8, failed: 2 },
+      scenarios: [],
+    });
+    vi.spyOn(api, "runs").mockResolvedValue({
+      items: [],
+      counts: { total: 0, pending: 0, passed: 0, failed: 0 },
+      repos: [],
+    });
+
+    render(wrap(<App />, ["/"]));
+    expect(await screen.findByRole("link", { name: "Sign in with GitHub" })).toBeInTheDocument();
+    expect(screen.getByText("Operator session")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+
   it("renders WorkspaceModelSwitch progress below min_custom_runs and enables custom actions when ready", () => {
     const onSelectMode = vi.fn();
     const onTrainCustom = vi.fn();
@@ -652,5 +794,93 @@ describe("GitHub auth, workspace switcher, model switch & repo importer", () => 
     for (const btn of screen.getAllByRole("button", { name: "Connect" })) {
       expect(btn).toBeDisabled();
     }
+  });
+});
+
+describe("Recruiter polish: RunsPage explainer & Core CI, ModelsPage dead drivers, TrackerView fallback", () => {
+  it("renders dismissible 3-step explainer and Core CI only toggle on RunsPage", async () => {
+    window.localStorage.clear();
+    vi.spyOn(api, "health").mockResolvedValue({
+      status: "ok",
+      mode: "live",
+      auth_required: false,
+      connected_repos: 2,
+      active_model: "v003-hist_gb",
+      runs: { total: 2, pending: 0, passed: 1, failed: 1 },
+      scenarios: [],
+    });
+    const runsSpy = vi.spyOn(api, "runs").mockResolvedValue({
+      items: [],
+      counts: { total: 0, pending: 0, passed: 0, failed: 0 },
+      repos: ["fastapi/fastapi"],
+    });
+
+    render(wrap(<RunsPage />, ["/"]));
+    expect(await screen.findByText("How CI/CD Intelligence works")).toBeInTheDocument();
+    expect(screen.getByText(/Predict before CI runs/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Core CI only" }));
+    expect(runsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ core_only: true }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(window.localStorage.getItem("ci_intel_explainer_collapsed")).toBe("1");
+    expect(screen.queryByText(/Predict before CI runs/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show guide" })).toBeInTheDocument();
+  });
+
+  it("filters <= 0.0001 dead importance rows on ModelsPage", async () => {
+    vi.spyOn(api, "health").mockResolvedValue({
+      status: "ok",
+      mode: "live",
+      auth_required: false,
+      connected_repos: 2,
+      active_model: "v003-hist_gb",
+      active_model_source: "github",
+      runs: { total: 100, pending: 0, passed: 85, failed: 15 },
+      scenarios: [],
+    });
+    vi.spyOn(api, "models").mockResolvedValue([
+      {
+        ...SAMPLE_REPORT.model,
+        source: "github",
+        importances: {
+          workflow_fail_rate_recent: 0.082,
+          lines_changed: 0.031,
+          hour_of_day: 0.0,
+          day_of_week: 0.0001,
+        },
+      },
+    ]);
+
+    render(wrap(<ModelsPage />, ["/models"]));
+    expect(await screen.findByText("Recent workflow failure rate")).toBeInTheDocument();
+    expect(screen.getByText("Lines changed")).toBeInTheDocument();
+    expect(screen.queryByText("Hour of day")).not.toBeInTheDocument();
+    expect(screen.queryByText("Day of week")).not.toBeInTheDocument();
+  });
+
+  it("renders held-out evaluation replay in TrackerView when n_scored === 0", async () => {
+    vi.spyOn(api, "tracker").mockResolvedValue({
+      n_scored: 0,
+      n_awaiting: 2,
+      brier: null,
+      reliability: [],
+      bands: [
+        { label: "Low", range: [0, 0.2], count: 0, failure_rate: null },
+        { label: "Medium", range: [0.2, 0.5], count: 0, failure_rate: null },
+        { label: "High", range: [0.5, 1], count: 0, failure_rate: null },
+      ],
+      recent: [],
+    });
+    vi.spyOn(api, "report").mockResolvedValue(SAMPLE_REPORT);
+
+    render(wrap(<TrackerView source="github" />, ["/monitor"]));
+    expect(
+      await screen.findByText(/Held-out out-of-sample test replay \(awaiting live webhooks\)/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Held-out test runs")).toBeInTheDocument();
+    expect(screen.getByText("Held-out test predictions")).toBeInTheDocument();
   });
 });

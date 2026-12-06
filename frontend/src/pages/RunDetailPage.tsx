@@ -45,6 +45,9 @@ function predictPrefillUrl(r: RunDetail): string {
     deps: r.touches_dependencies ? "1" : "0",
     ci: r.touches_ci_config ? "1" : "0",
   });
+  if (r.run_attempt !== undefined) params.set("attempt", String(r.run_attempt));
+  if (r.touches_tests !== undefined) params.set("tests", r.touches_tests ? "1" : "0");
+  if (r.docs_only !== undefined) params.set("docs", r.docs_only ? "1" : "0");
   return `/predict?${params.toString()}`;
 }
 
@@ -79,6 +82,7 @@ export function RunDetailPage() {
               ? ([["Changes tests", r.touches_tests ? "Yes" : "No"]] as [string, string][])
               : []),
             ...(r.docs_only !== undefined ? ([["Docs only", r.docs_only ? "Yes" : "No"]] as [string, string][]) : []),
+            ...(r.run_attempt !== undefined ? ([["Run attempt", String(r.run_attempt)]] as [string, string][]) : []),
             ["Queue depth", String(r.queue_depth_at_start)],
           ];
 
@@ -127,12 +131,19 @@ export function RunDetailPage() {
                   <Panel>
                     <RiskReading run={r} />
                     {!r.prediction && r.status !== "pending" && (
-                      <p className="mt-3 border-t border-rule pt-3 text-sm text-muted">
-                        Historical run without a pre-run score.{" "}
-                        <Link to={predictPrefillUrl(r)} className="text-accent hover:underline">
-                          Estimate risk from these inputs
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-3">
+                        <span className="text-sm text-muted">
+                          {r.backtest_risk != null
+                            ? "Preload these inputs into Risk check to test hypothetical changes."
+                            : "Historical run without a live pre-run score."}
+                        </span>
+                        <Link
+                          to={predictPrefillUrl(r)}
+                          className="inline-flex h-9 items-center justify-center rounded-pill border border-rule-2 px-3.5 text-sm font-medium whitespace-nowrap text-ink no-underline transition-colors duration-(--dur-micro) hover:bg-paper-3 active:bg-paper pointer-coarse:h-11"
+                        >
+                          Test in Risk check
                         </Link>
-                      </p>
+                      </div>
                     )}
                   </Panel>
                   {r.prediction && (

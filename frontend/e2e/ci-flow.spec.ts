@@ -10,10 +10,14 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
   test("complete lifecycle: generate dataset, score running run, finish it, verify on tracker, train weak model and see rejected, run sweep", async ({
     page,
   }) => {
-    // 1. Navigate to runs page
+    // 1. Navigate to runs page and verify explainer panel + auth link
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    await expect(page.getByText("How CI/CD Intelligence works")).toBeVisible();
+    await page.getByRole("button", { name: "Hide" }).click();
+    await expect(page.getByRole("button", { name: "Show guide" })).toBeVisible();
+    await page.getByRole("button", { name: "Show guide" }).click();
 
     // 2. Generate dataset
     await page.getByText("Sandbox tools").click();
@@ -101,6 +105,13 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
     await expect(page.getByText("Logistic regression baseline").first()).toBeVisible();
     await expect(page.getByText("Generalisation: leave one scenario out").first()).toBeVisible();
     await expect(page.getByText(/Promotion gate passed on/i)).toBeVisible();
+
+    // 10. Check Risk check presets without double-word typo
+    await page.getByRole("link", { name: "Risk check" }).click();
+    await expect(page).toHaveURL(/\/predict/);
+    await page.getByRole("button", { name: "Routine small PR" }).click();
+    await expect(page.getByLabel(/\d+% chance of failure/)).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("Low risk risk");
   });
 
   test("screenshot checks at 1280 and 375 pixels wide for Runs, Run detail, Risk check, Monitor, and Models", async ({
@@ -139,6 +150,15 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
         if (vp.width === 375) {
           const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
           expect(scrollWidth).toBeLessThanOrEqual(375);
+
+          // Ensure all 4 primary nav items remain visible inside the 375px viewport without clipping
+          const nav = page.getByRole("navigation", { name: "Main" });
+          for (const label of ["Runs", "Risk check", "Monitor", "Models"]) {
+            const box = await nav.getByRole("link", { name: label }).boundingBox();
+            expect(box).not.toBeNull();
+            expect(box!.x).toBeGreaterThanOrEqual(0);
+            expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+          }
         }
 
         expect(fs.existsSync(filePath)).toBe(true);

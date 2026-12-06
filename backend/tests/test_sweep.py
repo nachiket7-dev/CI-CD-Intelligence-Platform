@@ -96,3 +96,36 @@ def test_holdout_repo_never_appears_in_train_rows(scenarios):
         # All 3 models have PR-AUC on the held-out repo
         for model in ("majority", "logreg", "candidate"):
             assert isinstance(exp.metrics[model]["pr_auc"], float)
+
+
+def test_cli_seed_research_persists_reports_without_modifying_runs(tmp_path, monkeypatch):
+    import argparse
+
+    from sqlalchemy import func, select
+
+    from app.cli import seed_research_cli
+    from app.db import Database
+    from app.orm import AblationRecord, Run, SweepRecord
+
+    db_url = f"sqlite:///{tmp_path}/research.db"
+    monkeypatch.setenv("CI_INTEL_DATABASE_URL", db_url)
+    monkeypatch.setenv("CI_INTEL_MODELS_DIR", str(tmp_path / "models"))
+
+    seed_research_cli(
+        argparse.Namespace(
+            sweep_seeds=1,
+            ablation_seeds=1,
+            runs=100,
+            candidate="hist_gb",
+        )
+    )
+
+    db = Database(db_url)
+    with db.session() as session:
+        assert session.scalar(select(func.count()).select_from(Run)) == 0
+        sweep = session.scalars(select(SweepRecord)).all()
+        ablation = session.scalars(select(AblationRecord)).all()
+        assert len(sweep) == 1
+        assert len(ablation) == 1
+        assert sweep[0].seeds == 1 and sweep[0].runs_per_scenario == 100
+        assert ablation[0].seeds == 1 and ablation[0].runs_per_scenario == 100

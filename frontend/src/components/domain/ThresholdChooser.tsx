@@ -58,6 +58,13 @@ export function findTargetThreshold(
   return sorted.find((r) => r.precision >= precisionTarget);
 }
 
+function findTop15Threshold(thresholds: ThresholdRow[]): ThresholdRow | undefined {
+  if (!thresholds || thresholds.length === 0) return undefined;
+  return [...thresholds].sort(
+    (a, b) => Math.abs(a.flagged_share - 0.15) - Math.abs(b.flagged_share - 0.15),
+  )[0];
+}
+
 interface ThresholdChooserProps {
   thresholds: ThresholdRow[];
   precisionTarget: number;
@@ -82,6 +89,8 @@ export function ThresholdChooser({
   const maxThreshold = sortedThresholds[sortedThresholds.length - 1]?.threshold ?? 0.95;
 
   const targetRow = findTargetThreshold(sortedThresholds, precisionTarget);
+  const recommendedCutoff = savedThreshold ?? findTop15Threshold(sortedThresholds)?.threshold ?? 0.12;
+  const sliderValue = Math.max(minThreshold, Math.min(maxThreshold, value));
   const currentMetrics = interpolateMetrics(sortedThresholds, value);
 
   return (
@@ -102,11 +111,17 @@ export function ThresholdChooser({
                   (precision {formatPercent(targetRow.precision)}, recall {formatPercent(targetRow.recall)}).
                 </>
               ) : (
-                `No evaluated threshold reaches the ${formatPercent(precisionTarget)} precision target.`
+                <>
+                  Showing recommended Top-15% cutoff (
+                  <span className="num font-outlier font-medium text-cool">
+                    {formatPercent(recommendedCutoff)}
+                  </span>
+                  ). No evaluated cutoff reaches the strict {formatPercent(precisionTarget)} precision bar.
+                </>
               )}
             </div>
           </div>
-          {targetRow && (
+          {targetRow ? (
             <Button
               type="button"
               variant="secondary"
@@ -114,6 +129,16 @@ export function ThresholdChooser({
             >
               Use target ({formatPercent(targetRow.threshold)})
             </Button>
+          ) : (
+            Math.abs(value - recommendedCutoff) >= 0.005 && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => onChange(recommendedCutoff)}
+              >
+                Use recommended ({formatPercent(recommendedCutoff)})
+              </Button>
+            )
           )}
         </div>
       </div>
@@ -134,12 +159,12 @@ export function ThresholdChooser({
                 min={minThreshold}
                 max={maxThreshold}
                 step={0.01}
-                value={value}
+                value={sliderValue}
                 aria-label="Failure probability threshold slider"
                 aria-valuemin={minThreshold}
                 aria-valuemax={maxThreshold}
-                aria-valuenow={value}
-                aria-valuetext={formatPercent(value)}
+                aria-valuenow={sliderValue}
+                aria-valuetext={formatPercent(sliderValue)}
                 onChange={(e) => onChange(parseFloat(e.target.value))}
                 className="h-2 w-full cursor-pointer accent-accent"
               />

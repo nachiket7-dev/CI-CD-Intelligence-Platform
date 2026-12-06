@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { RiskCell } from "@/components/domain/RiskCell";
@@ -11,6 +12,7 @@ import { RunStatusBadge } from "@/components/ui/Badge";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Stat, StatRow } from "@/components/ui/Stat";
 import { Table, TD, TH } from "@/components/ui/Table";
+import { cn } from "@/lib/cn";
 import { formatDateTime, formatPercent } from "@/lib/format";
 import { useHealth, useLiveRuns, useRuns, useSimulate } from "@/lib/hooks";
 import type { RunStatus } from "@/lib/types";
@@ -18,6 +20,15 @@ import { useUrlState } from "@/lib/useUrlState";
 import { useWorkspace } from "@/lib/workspace";
 
 const PAGE_SIZE = 25;
+const EXPLAINER_STORAGE_KEY = "ci_intel_explainer_collapsed";
+
+function readExplainerCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(EXPLAINER_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function RunsPage() {
   const health = useHealth();
@@ -25,9 +36,12 @@ export function RunsPage() {
   const [status, setStatus] = useUrlState("status", "all");
   const [repo, setRepo] = useUrlState("repo", "all");
   const [sourceParam, setSourceParam] = useUrlState("source", "");
+  const [coreParam, setCoreParam] = useUrlState("core", "0");
   const [page, setPage] = useUrlState("page", "0");
+  const [explainerCollapsed, setExplainerCollapsed] = useState<boolean>(readExplainerCollapsed);
   const defaultSource = workspace === "mine" || health.data?.mode === "live" ? "github" : "all";
   const source = sourceParam || defaultSource;
+  const coreOnly = coreParam === "1";
   const offset = Number(page) * PAGE_SIZE;
 
   const canOperate = canOperateWorkspace;
@@ -36,6 +50,7 @@ export function RunsPage() {
     status: status === "all" ? undefined : (status as RunStatus),
     repo: repo === "all" ? undefined : repo,
     source: source === "all" ? undefined : source,
+    core_only: coreOnly || undefined,
     limit: PAGE_SIZE,
     offset,
   });
@@ -49,6 +64,18 @@ export function RunsPage() {
   const change = (setter: (v: string) => void) => (v: string) => {
     setter(v);
     if (page !== "0") setPage("0");
+  };
+
+  const toggleExplainer = () => {
+    setExplainerCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(EXPLAINER_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        /* localStorage unavailable */
+      }
+      return next;
+    });
   };
 
   return (
@@ -88,6 +115,78 @@ export function RunsPage() {
           {(simulate.error ?? live.error)?.message}
         </p>
       )}
+      <Panel
+        className="mb-6"
+        title="How CI/CD Intelligence works"
+        action={
+          <Button
+            type="button"
+            variant="quiet"
+            aria-expanded={!explainerCollapsed}
+            onClick={toggleExplainer}
+          >
+            {explainerCollapsed ? "Show guide" : "Hide"}
+          </Button>
+        }
+      >
+        {!explainerCollapsed && (
+          <>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <h3 className="text-sm font-medium text-ink">
+                  <span className="num mr-1.5 font-outlier text-cool">1.</span>{" "}
+                  Predict before CI runs
+                </h3>
+                <p className="mt-1 text-sm text-ink-2">
+                  Uses pre-run code churn, dependencies, retry attempt, streaks, and queue depth. Post-run duration and exit logs are strictly blocked.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-medium text-ink">
+                  <span className="num mr-1.5 font-outlier text-cool">2.</span>{" "}
+                  Calibrated and gated
+                </h3>
+                <p className="mt-1 text-sm text-ink-2">
+                  Time-ordered training with Platt calibration, an automated promotion gate, and Postgres artifact storage for sub-10 ms scoring.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-medium text-ink">
+                  <span className="num mr-1.5 font-outlier text-cool">3.</span>{" "}
+                  Triage impact and live loop
+                </h3>
+                <p className="mt-1 text-sm text-ink-2">
+                  Shows captured risk scores, out-of-sample calibration, and input drift, or connect your own repos via Sign in with GitHub.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-rule pt-3 text-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setStatus("failed");
+                  setPage("0");
+                }}
+                className="font-medium text-accent hover:underline"
+              >
+                Inspect caught failures
+              </button>
+              <Link
+                to={hasUser ? `/predict?ws=${workspace}` : "/predict"}
+                className="font-medium text-ink-2 hover:text-ink hover:underline"
+              >
+                Try Risk check
+              </Link>
+              <Link
+                to={hasUser ? `/models?ws=${workspace}` : "/models"}
+                className="font-medium text-ink-2 hover:text-ink hover:underline"
+              >
+                View model gate
+              </Link>
+            </div>
+          </>
+        )}
+      </Panel>
       <Panel className="mb-6">
         <StatRow>
           <Stat
@@ -137,6 +236,19 @@ export function RunsPage() {
             ]}
           />
           <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              aria-pressed={coreOnly}
+              onClick={() => change(setCoreParam)(coreOnly ? "0" : "1")}
+              className={cn(
+                "inline-flex h-9 items-center rounded-pill border px-3 text-sm font-medium whitespace-nowrap transition-colors duration-(--dur-micro) pointer-coarse:h-11",
+                coreOnly
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-rule-2 text-ink-2 hover:bg-paper-3 hover:text-ink",
+              )}
+            >
+              Core CI only
+            </button>
             <SelectField
               label="Source"
               name="source"
@@ -172,13 +284,14 @@ export function RunsPage() {
                     : "Generate a simulated dataset to get started. It takes a few seconds and needs no external service."
               }
               action={
-                counts?.total || status !== "all" || repo !== "all" || source !== defaultSource ? (
+                counts?.total || status !== "all" || repo !== "all" || source !== defaultSource || coreOnly ? (
                   <Button
                     type="button"
                     onClick={() => {
                       setStatus("all");
                       setRepo("all");
                       setSourceParam("");
+                      setCoreParam("0");
                       setPage("0");
                     }}
                   >
@@ -227,7 +340,7 @@ export function RunsPage() {
                           </div>
                         </dl>
                         <div className="shrink-0 text-right">
-                          <RiskCell risk={r.risk} />
+                          <RiskCell risk={r.risk} backtestRisk={r.backtest_risk} />
                         </div>
                       </div>
                     </article>
@@ -259,7 +372,7 @@ export function RunsPage() {
                           <TD className="num text-right font-outlier">{r.lines_changed}</TD>
                           <TD className="num font-outlier text-ink-2">{formatDateTime(r.started_at)}</TD>
                           <TD>
-                            <RiskCell risk={r.risk} />
+                            <RiskCell risk={r.risk} backtestRisk={r.backtest_risk} />
                           </TD>
                           <TD>
                             <RunStatusBadge status={r.status} />

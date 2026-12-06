@@ -198,6 +198,31 @@ def sync_github_cli(args: argparse.Namespace) -> None:
                 print(f"Promoted {record.version} as active github model.")
 
 
+def seed_research_cli(args: argparse.Namespace) -> None:
+    settings = Settings.from_env()
+    db = Database(settings.database_url)
+    with db.session() as session:
+        sweep_rec = create_sweep(
+            session,
+            settings,
+            seeds=args.sweep_seeds,
+            runs_per_scenario=args.runs,
+            candidate=args.candidate,
+        )
+        ablation_rec = create_ablation(
+            session,
+            settings,
+            seeds=args.ablation_seeds,
+            runs_per_scenario=args.runs,
+            candidate=args.candidate,
+        )
+        print(
+            f"Saved sweep #{sweep_rec.id} ({sweep_rec.seeds} seeds, "
+            f"{sweep_rec.runs_per_scenario} runs/scenario, {sweep_rec.candidate}) "
+            f"and ablation #{ablation_rec.id} ({ablation_rec.seeds} seeds)."
+        )
+
+
 def reingest_github_cli(args: argparse.Namespace) -> None:
     from sqlalchemy import delete, select
 
@@ -229,9 +254,16 @@ def reingest_github_cli(args: argparse.Namespace) -> None:
             ).all()
         )
         for repo in repos:
-            summary = sync_repository_runs(session, settings, repo, limit=args.limit)
+            summary = sync_repository_runs(
+                session,
+                settings,
+                repo,
+                limit=args.limit,
+                resync_features=args.resync_features,
+            )
             print(
                 f"Re-synced {repo.full_name}: {summary['synced']} new, "
+                f"{summary.get('refreshed', 0)} refreshed, "
                 f"{summary['skipped']} skipped ({summary['total_fetched']} fetched)."
             )
 
@@ -286,11 +318,25 @@ def main() -> None:
         help="clean non-CI bot runs and re-sync connected GitHub repositories",
     )
     p.add_argument("--clean-bots", action="store_true", help="delete existing bot/non-CI GitHub runs first")
+    p.add_argument(
+        "--resync-features",
+        action="store_true",
+        help="refresh pre-run metadata and diff features on existing GitHub runs",
+    )
     p.add_argument("--limit", type=int, default=300, help="maximum runs to fetch per repository")
     p.add_argument("--train", action="store_true", help="retrain and promote github model after re-sync")
     p.add_argument("--candidate", choices=CANDIDATE_KINDS, default="hist_gb")
     p.add_argument("--seed", type=int, default=42)
     p.set_defaults(func=reingest_github_cli)
+    p = sub.add_parser(
+        "seed-research",
+        help="persist multi-seed sweep and ablation reports without modifying runs",
+    )
+    p.add_argument("--sweep-seeds", type=int, default=3)
+    p.add_argument("--ablation-seeds", type=int, default=2)
+    p.add_argument("--runs", type=int, default=500, help="runs per scenario")
+    p.add_argument("--candidate", choices=CANDIDATE_KINDS, default="hist_gb")
+    p.set_defaults(func=seed_research_cli)
     args = parser.parse_args()
     args.func(args)
 

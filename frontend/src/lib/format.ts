@@ -76,7 +76,13 @@ export const triggerLabel = (trigger: string) => trigger.replace(/_/g, " ");
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export function formatFeatureValue(name: string, value: number | string): string {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") {
+    if (name === "trigger_type") {
+      const text = triggerLabel(value.trim());
+      return text ? text.charAt(0).toUpperCase() + text.slice(1) : value;
+    }
+    return value;
+  }
   if (
     name === "touches_dependencies" ||
     name === "touches_ci_config" ||

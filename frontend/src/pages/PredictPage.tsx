@@ -8,7 +8,9 @@ import { useAdHocPredict, useHealth, useRuns } from "@/lib/hooks";
 export function PredictPage() {
   const [params] = useSearchParams();
   const health = useHealth();
-  const runs = useRuns({ limit: 1 });
+  const activeSource =
+    health.data?.active_model_source ?? (health.data?.mode === "live" ? "github" : "simulator");
+  const runs = useRuns({ source: activeSource, limit: 20 });
   const predict = useAdHocPredict();
 
   const initialValues = useMemo(() => {
@@ -19,9 +21,25 @@ export function PredictPage() {
     const files = params.get("files") ?? undefined;
     const lines = params.get("lines") ?? undefined;
     const queue = params.get("queue") ?? undefined;
+    const attempt = params.get("attempt") ?? undefined;
     const deps = params.get("deps");
     const ci = params.get("ci");
-    if (!repo && !workflow && !trigger && !author && !files && !lines && !queue && deps === null && ci === null) {
+    const tests = params.get("tests");
+    const docs = params.get("docs");
+    if (
+      !repo &&
+      !workflow &&
+      !trigger &&
+      !author &&
+      !files &&
+      !lines &&
+      !queue &&
+      !attempt &&
+      deps === null &&
+      ci === null &&
+      tests === null &&
+      docs === null
+    ) {
       return undefined;
     }
     return {
@@ -32,8 +50,11 @@ export function PredictPage() {
       files,
       lines,
       queue,
+      attempt,
       deps: deps === "1" ? true : deps === "0" ? false : undefined,
       ci: ci === "1" ? true : ci === "0" ? false : undefined,
+      tests: tests === "1" ? true : tests === "0" ? false : undefined,
+      docs: docs === "1" ? true : docs === "0" ? false : undefined,
     };
   }, [params]);
 
@@ -45,6 +66,8 @@ export function PredictPage() {
       />
       <RiskCalculator
         repos={runs.data?.repos ?? []}
+        source={activeSource}
+        recentRuns={runs.data?.items ?? []}
         initialValues={initialValues}
         alertThreshold={health.data?.active_model_threshold ?? null}
         onPredict={(req) =>

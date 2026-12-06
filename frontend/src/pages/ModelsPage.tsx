@@ -48,34 +48,53 @@ const CANDIDATES: { value: CandidateKind; label: string }[] = [
 ];
 
 function Importances({ values }: { values: Record<string, number> }) {
-  const entries = Object.entries(values).slice(0, 8);
+  const sorted = Object.entries(values).sort(([, a], [, b]) => b - a);
+  const significant = sorted.filter(([, v]) => v > 0.0001).slice(0, 8);
+  const entries = significant.length >= 2 ? significant : sorted.filter(([, v]) => v > 0).slice(0, 3);
+  if (entries.length === 0) {
+    return (
+      <p className="text-sm text-muted">
+        No single feature produced measurable validation PR-AUC lift on this split.
+      </p>
+    );
+  }
   const max = Math.max(0.0001, ...entries.map(([, v]) => v));
   return (
-    <ul className="m-0 list-none space-y-3 p-0">
-      {entries.map(([name, v]) => (
-        <li key={name}>
-          <div className="flex justify-between gap-4 text-sm">
-            <span className="text-ink">{featureLabel(name)}</span>
-            <span className="num font-outlier text-ink-2">{formatDecimal(v, 3)}</span>
-          </div>
-          <div aria-hidden="true" className="mt-1 h-1 rounded-pill bg-paper-3">
-            <div className="h-full rounded-pill bg-cool" style={{ width: `${Math.max(1, (v / max) * 100)}%` }} />
-          </div>
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-3">
+      <ul className="m-0 list-none space-y-3 p-0">
+        {entries.map(([name, v]) => (
+          <li key={name}>
+            <div className="flex justify-between gap-4 text-sm">
+              <span className="text-ink">{featureLabel(name)}</span>
+              <span className="num font-outlier text-ink-2">{formatDecimal(v, 3)}</span>
+            </div>
+            <div aria-hidden="true" className="mt-1 h-1 rounded-pill bg-paper-3">
+              <div className="h-full rounded-pill bg-cool" style={{ width: `${Math.max(1, (v / max) * 100)}%` }} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      {significant.length < 2 && (
+        <p className="text-xs text-muted">
+          Showing top non-zero contributors; features with zero validation importance are omitted.
+        </p>
+      )}
+    </div>
   );
 }
 
 function modelVerdict(m: Model): string {
   const cand = m.metrics.candidate;
+  const maj = m.metrics.majority;
   const logreg = m.metrics.logreg;
-  const gain = cand.pr_auc - logreg.pr_auc;
+  const bestBaseline = Math.max(maj.pr_auc, logreg.pr_auc);
+  const bestBaselineName = maj.pr_auc >= logreg.pr_auc ? "majority baseline" : "logistic regression";
+  const gain = cand.pr_auc - bestBaseline;
   if (m.status === "active") {
-    return `Active model: cleared every promotion gate check and scores ${formatDecimal(cand.pr_auc)} PR-AUC against ${formatDecimal(logreg.pr_auc)} for logistic regression.`;
+    return `Active model: cleared every promotion gate check and scores ${formatDecimal(cand.pr_auc)} PR-AUC against ${formatDecimal(bestBaseline)} for the best baseline (${bestBaselineName}).`;
   }
   if (m.gate.passed) {
-    return `Ready to promote: passed all gate checks (${gain >= 0 ? "+" : ""}${formatDecimal(gain)} PR-AUC vs logistic regression).`;
+    return `Ready to promote: passed all gate checks (${gain >= 0 ? "+" : ""}${formatDecimal(gain)} PR-AUC vs best baseline, ${bestBaselineName}).`;
   }
   return m.gate.reason;
 }
@@ -97,7 +116,7 @@ function EvaluationTab({
   const cand = m.metrics.candidate;
   const targetRow = findTargetThreshold(report.thresholds, report.precision_target);
   const parsed = parseFloat(thresholdParam);
-  const currentThreshold = !isNaN(parsed) && parsed > 0 ? parsed : (targetRow?.threshold ?? 0.3);
+  const currentThreshold = !isNaN(parsed) && parsed > 0 ? parsed : (m.alert_threshold ?? targetRow?.threshold ?? 0.12);
 
   return (
     <div className="space-y-6">
@@ -365,7 +384,7 @@ export function ModelsPage() {
               label="PR-AUC"
               value={formatDecimal(inspected.metrics.candidate.pr_auc)}
               tone="cool"
-              note={`Baseline ${formatDecimal(inspected.metrics.logreg.pr_auc)}`}
+              note={`Best baseline ${formatDecimal(Math.max(inspected.metrics.majority.pr_auc, inspected.metrics.logreg.pr_auc))}`}
             />
             <Stat
               label="Top-15% capture"
@@ -390,7 +409,7 @@ export function ModelsPage() {
             <Stat
               label="Brier score"
               value={formatDecimal(inspected.metrics.candidate.brier, 4)}
-              note={`Baseline ${formatDecimal(inspected.metrics.logreg.brier, 4)}`}
+              note={`Best baseline ${formatDecimal(Math.min(inspected.metrics.majority.brier, inspected.metrics.logreg.brier), 4)}`}
             />
             <Stat
               label="Alert threshold"
@@ -644,7 +663,7 @@ export function ModelsPage() {
               onRunAblation={canOperate ? startAblation : undefined}
               isBusy={runAblation.isPending || (isJobRunning && activeJobKind === "ablation")}
             />
-            <RealDataPanel query={realdata} />
+            <RealDataPanel query={realdata} canOperate={canOperate} />
           </>
         )}
       </div>

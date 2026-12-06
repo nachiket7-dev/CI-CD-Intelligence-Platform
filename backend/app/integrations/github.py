@@ -236,13 +236,19 @@ class GitHubClient:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
+    def _cache_key(self, full_name: str, sha: str | None, pr_number: int | None = None) -> tuple[str, str]:
+        cache_id = f"pr:{pr_number}" if pr_number is not None else f"sha:{sha or ''}"
+        return (full_name, cache_id)
+
+    def has_cached_features(self, full_name: str, sha: str | None, pr_number: int | None = None) -> bool:
+        return self._cache_key(full_name, sha, pr_number) in self._commit_cache
+
     def fetch_commit_features(
         self, full_name: str, sha: str | None, pr_number: int | None = None
     ) -> CommitFeatures:
         if not sha and pr_number is None:
             return CommitFeatures()
-        cache_id = f"pr:{pr_number}" if pr_number is not None else f"sha:{sha or ''}"
-        key = (full_name, cache_id)
+        key = self._cache_key(full_name, sha, pr_number)
         if key in self._commit_cache:
             return self._commit_cache[key]
 
@@ -270,6 +276,12 @@ class GitHubClient:
         if not sha:
             return CommitFeatures()
 
+        sha_key = (full_name, f"sha:{sha}")
+        if sha_key in self._commit_cache:
+            feats = self._commit_cache[sha_key]
+            self._commit_cache[key] = feats
+            return feats
+
         url = f"https://api.github.com/repos/{full_name}/commits/{sha}"
         try:
             resp = self.client.get(url, headers=self._headers())
@@ -287,6 +299,7 @@ class GitHubClient:
             stats = data.get("stats") or {}
             feats = _summarize_files(files, total_lines=int(stats.get("total") or 0))
             self._commit_cache[key] = feats
+            self._commit_cache[sha_key] = feats
             return feats
         except Exception as exc:
             logger.warning("GitHub commit fetch failed for %s@%s: %s", full_name, sha, exc)
@@ -411,6 +424,74 @@ def _upsert_github_run(
     db.commit()
     db.refresh(run)
     return run, True
+
+
+def refresh_github_run_features(
+    run: Run,
+    repo_name: str,
+    wf: dict[str, Any],
+    gh: GitHubClient,
+    *,
+    repo_default_branch: str | None = None,
+) -> bool:
+    """Refresh pre-run metadata and PR/commit diff features on an existing GitHub run."""
+    changed = False
+    raw_wf_id = wf.get("workflow_id")
+    wf_id = str(raw_wf_id)[:64] if raw_wf_id is not None else None
+    if wf_id is not None and run.workflow_id != wf_id:
+        run.workflow_id = wf_id
+        changed = True
+
+    branch = wf.get("head_branch") or run.branch
+    if branch is not None:
+        branch_str = str(branch)[:120]
+        if run.branch != branch_str:
+            run.branch = branch_str
+            changed = True
+
+    sha = wf.get("head_sha") or run.commit_sha
+    if sha is not None:
+        sha_str = str(sha)[:64]
+        if run.commit_sha != sha_str:
+            run.commit_sha = sha_str
+            changed = True
+
+    if wf.get("html_url"):
+        html_url = str(wf.get("html_url"))[:500]
+        if run.html_url != html_url:
+            run.html_url = html_url
+            changed = True
+
+    if run.predictions:
+        return changed
+
+    wf_name = normalize_workflow_name(wf.get("name"), raw_wf_id)
+    if run.workflow_name != wf_name:
+        run.workflow_name = wf_name
+        changed = True
+
+    default_branch = repo_default_branch or (wf.get("repository") or {}).get("default_branch")
+    is_default = _is_default_branch(branch, default_branch)
+    if run.is_default_branch != is_default:
+        run.is_default_branch = is_default
+        changed = True
+
+    pr_number = _extract_pr_number(wf)
+    feats = gh.fetch_commit_features(repo_name, sha, pr_number=pr_number)
+    if gh.has_cached_features(repo_name, sha, pr_number=pr_number):
+        for attr, val in (
+            ("files_changed", feats.files_changed),
+            ("lines_changed", feats.lines_changed),
+            ("touches_dependencies", feats.touches_dependencies),
+            ("touches_ci_config", feats.touches_ci_config),
+            ("touches_tests", feats.touches_tests),
+            ("docs_only", feats.docs_only),
+        ):
+            if getattr(run, attr) != val:
+                setattr(run, attr, val)
+                changed = True
+
+    return changed
 
 
 def reconstruct_queue_depths(
@@ -592,6 +673,7 @@ def sync_repository_runs(
     limit: int = 200,
     token_override: str | None = None,
     gh_client: GitHubClient | None = None,
+    resync_features: bool = False,
 ) -> dict[str, int]:
     """Backfill historical workflow runs from GitHub Actions into the local database."""
     ws_id = integration.workspace_id
@@ -602,6 +684,7 @@ def sync_repository_runs(
         # Process oldest-first so started_at ordering is preserved cleanly
         raw_runs.sort(key=lambda r: r.get("run_started_at") or r.get("created_at") or "")
         synced = 0
+        refreshed = 0
         skipped = 0
         serving_model, _ = resolve_serving_model(db, ws_id, source="github")
         for wf in raw_runs:
@@ -652,13 +735,22 @@ def sync_repository_runs(
 
             if created:
                 synced += 1
+            elif resync_features and refresh_github_run_features(run, integration.full_name, wf, gh):
+                refreshed += 1
             else:
                 skipped += 1
 
+        if refreshed:
+            db.commit()
         reconstruct_queue_depths(db, integration.full_name, source="github", workspace_id=ws_id)
         integration.last_synced_at = utcnow()
         db.commit()
-        return {"synced": synced, "skipped": skipped, "total_fetched": len(raw_runs)}
+        return {
+            "synced": synced,
+            "refreshed": refreshed,
+            "skipped": skipped,
+            "total_fetched": len(raw_runs),
+        }
     finally:
         if owns_gh:
             gh.close()

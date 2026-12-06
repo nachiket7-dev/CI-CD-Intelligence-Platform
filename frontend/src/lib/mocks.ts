@@ -147,12 +147,14 @@ function addRun(startMs: number, pending: boolean): MockRun {
     touches_ci_config: rand() < 0.05,
     touches_tests: rand() < 0.35,
     docs_only: rand() < 0.08,
+    run_attempt: rand() < 0.1 ? 2 : 1,
     queue_depth_at_start: Math.round(rand() * 9),
     branch: "main",
     commit_sha: `a1b2c3d${String(nextRunId).padStart(2, "0")}`,
     started_at: iso(startMs),
     status: pending ? "pending" : willFail ? "failed" : "passed",
     risk: null,
+    backtest_risk: null,
     model_version: null,
     willFail,
     duration,
@@ -207,10 +209,22 @@ function score(run: MockRun) {
   };
 }
 // Enough earlier predictions so the tracker and reliability chart render in mock mode.
-runs.filter((r) => r.status !== "pending").slice(-24).forEach((r) => {
+const finishedRuns = runs.filter((r) => r.status !== "pending");
+finishedRuns.slice(-24).forEach((r) => {
   score(r);
   r.prediction!.predicted_at = iso(BASE);
 });
+// Populate held-out test evaluation scores on earlier finished rows that were not live-scored.
+finishedRuns
+  .filter((r) => r.risk === null)
+  .slice(-16)
+  .forEach((r) => {
+    const sigs = signalsFor(r);
+    r.backtest_risk = Math.min(
+      0.88,
+      Math.max(0.04, Math.round((0.14 + sigs.reduce((sum, s) => sum + s.effect, 0)) * 1000) / 1000),
+    );
+  });
 runs.filter((r) => r.status === "pending").slice(0, 3).forEach(score);
 
 function detail(run: MockRun): RunDetail {
@@ -248,7 +262,12 @@ function report(model: Model): Report {
       validation: { from: "2026-02-18T11:20:00", to: "2026-03-06T09:40:00" },
       test: { from: "2026-03-06T09:55:00", to: "2026-03-24T17:30:00" },
     },
-    thresholds: [0.1, 0.2, 0.3, 0.4, 0.5].map((t, i) => ({ threshold: t, precision: 0.22 + i * 0.07, recall: 0.9 - i * 0.17, flagged_share: 0.8 - i * 0.16 })),
+    thresholds: [0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.3, 0.4, 0.5].map((t) => ({
+      threshold: t,
+      precision: Math.round(Math.min(0.5, 0.16 + t * 0.68) * 1000) / 1000,
+      recall: Math.round(Math.max(0.18, 0.96 - t * 1.48) * 1000) / 1000,
+      flagged_share: Math.round(Math.max(0.12, 0.88 - t * 1.44) * 1000) / 1000,
+    })),
     pr_curves: { majority: pr(0.19, 0), logreg: pr(0.62, 3.2), candidate: pr(weak ? 0.2 : 0.66, weak ? 6 : 3.0) },
     reliability: { candidate: rel(weak ? 0.5 : 0.12), logreg: rel(0.2) },
     generalisation: [
@@ -257,6 +276,18 @@ function report(model: Model): Report {
       { scenario: "risky-deps", majority_pr_auc: 0.188, logreg_pr_auc: 0.334, candidate_pr_auc: weak ? 0.19 : 0.345 },
       { scenario: "stable", majority_pr_auc: 0.185, logreg_pr_auc: 0.351, candidate_pr_auc: weak ? 0.189 : 0.362 },
     ],
+    test_predictions: runs
+      .filter((r) => r.outcome !== null)
+      .slice(-24)
+      .reverse()
+      .map((r) => ({
+        run_id: r.id,
+        repo: r.repo,
+        workflow_name: r.workflow_name,
+        probability: r.backtest_risk ?? r.risk ?? 0.16,
+        failed: r.outcome!.failed,
+        started_at: r.started_at,
+      })),
   };
 }
 
@@ -520,6 +551,7 @@ let latestRealdata: RealDataReport | null = SAMPLE_REALDATA_REPORT;
 
 export const SAMPLE_DRIFT_REPORT: DriftReport = {
   model_version: "v004-hist_gb",
+  window_mode: "live",
   reference_window: { from: "2026-01-05T08:13:48", to: "2026-01-15T07:39:41" },
   live_window: { from: "2026-01-31T00:16:22", to: "2026-02-02T16:45:10" },
   n_reference: 2400,
@@ -857,9 +889,14 @@ export async function mockRequest<T>(
   if (method === "GET" && p === "/runs") {
     const status = url.searchParams.get("status");
     const repo = url.searchParams.get("repo");
+    const coreOnly = url.searchParams.get("core_only") === "true";
     const limit = Number(url.searchParams.get("limit") ?? 50);
     const offset = Number(url.searchParams.get("offset") ?? 0);
-    const scoped = runs.filter((r) => !repo || r.repo === repo);
+    const scoped = runs.filter(
+      (r) =>
+        (!repo || r.repo === repo) &&
+        (!coreOnly || (!r.docs_only && !/lint|docs|lock|release/i.test(r.workflow_name))),
+    );
     const filtered = scoped.filter((r) => !status || r.status === status).slice().reverse();
     return out({ items: filtered.slice(offset, offset + limit).map(detail), counts: counts(scoped), repos: REPOS });
   }
@@ -1058,6 +1095,9 @@ export async function mockRequest<T>(
       0.09 +
       (req.touches_dependencies ? 0.21 : 0) +
       (req.touches_ci_config ? 0.14 : 0) +
+      (req.run_attempt && req.run_attempt > 1 ? 0.16 : 0) +
+      (req.docs_only ? -0.05 : 0) +
+      (req.touches_tests ? -0.015 : 0) +
       Math.min(0.24, req.lines_changed / 1800) +
       Math.min(0.16, req.queue_depth_at_start * 0.018);
     const probability = Math.max(0.02, Math.min(0.95, Math.round(base * 1000) / 1000));
@@ -1086,6 +1126,12 @@ export async function mockRequest<T>(
         typical: 0,
         effect: req.touches_ci_config ? 0.14 : -0.01,
       },
+      {
+        feature: "trigger_type",
+        value: req.trigger_type,
+        typical: "push",
+        effect: req.trigger_type === "pull_request" ? 0.02 : -0.01,
+      },
     ];
     return out({
       probability,
@@ -1101,6 +1147,9 @@ export async function mockRequest<T>(
         lines_changed: req.lines_changed,
         touches_dependencies: req.touches_dependencies,
         touches_ci_config: req.touches_ci_config,
+        run_attempt: req.run_attempt ?? 1,
+        touches_tests: req.touches_tests ?? 0,
+        docs_only: req.docs_only ?? 0,
         queue_depth_at_start: req.queue_depth_at_start,
       },
     });

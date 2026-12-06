@@ -16,13 +16,17 @@ const TONES = { ink: "text-ink", cool: "text-cool", ok: "text-ok", bad: "text-ba
 
 /** A figure and its label. Always inside a StatRow, which supplies the <dl>. */
 export function Stat({ label, value, note, tone = "ink", measured = true }: StatProps) {
+  const isLongIdentifier = measured && typeof value === "string" && value.length > 7;
   return (
     <div className="min-w-0">
-      <dt className="text-sm whitespace-nowrap text-muted">{label}</dt>
+      <dt className="text-sm text-muted">{label}</dt>
       <dd
         className={cn(
-          "truncate",
-          measured ? "num font-outlier text-2xl" : "mt-1 text-base font-medium",
+          measured
+            ? isLongIdentifier
+              ? "num font-outlier text-xl break-words sm:text-2xl"
+              : "num font-outlier text-2xl break-words"
+            : "mt-1 text-base font-medium break-words",
           TONES[tone],
         )}
       >

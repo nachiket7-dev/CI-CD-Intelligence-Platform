@@ -493,3 +493,219 @@ def test_sticky_pr_comment_patches_existing_marker(tmp_path) -> None:
             assert deliveries[0].status == "sent"
             assert any(m == "PATCH" and "/issues/comments/555" in u for m, u, _ in calls)
             assert not any(m == "POST" for m, _, _ in calls)
+
+
+def test_reingest_github_resync_features_refreshes_existing_runs_and_caches_sha(
+    tmp_path, monkeypatch
+) -> None:
+    import argparse
+    from datetime import datetime
+
+    from app.cli import reingest_github_cli
+    from app.orm import Outcome
+
+    db_url = f"sqlite:///{tmp_path}/reingest.db"
+    monkeypatch.setenv("CI_INTEL_DATABASE_URL", db_url)
+    monkeypatch.setenv("CI_INTEL_MODELS_DIR", str(tmp_path / "models"))
+    settings = Settings(database_url=db_url, models_dir=tmp_path / "models")
+    app = create_app(settings)
+
+    commit_fetches: list[str] = []
+    pr_fetches: list[str] = []
+
+    def gh_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/actions/runs" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "workflow_runs": [
+                        {
+                            "id": 201,
+                            "workflow_id": 77,
+                            "name": "CI Tests #101",
+                            "event": "pull_request",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_started_at": "2026-03-01T10:00:00Z",
+                            "updated_at": "2026-03-01T10:08:00Z",
+                            "head_sha": "shared_sha_1",
+                            "head_branch": "main",
+                            "pull_requests": [{"number": 101}],
+                            "actor": {"login": "alice"},
+                        },
+                        {
+                            "id": 202,
+                            "workflow_id": 88,
+                            "name": "Lint #102",
+                            "event": "push",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_started_at": "2026-03-01T10:02:00Z",
+                            "updated_at": "2026-03-01T10:05:00Z",
+                            "head_sha": "shared_sha_2",
+                            "head_branch": "main",
+                            "actor": {"login": "bob"},
+                        },
+                        {
+                            "id": 203,
+                            "workflow_id": 89,
+                            "name": "Docs #102",
+                            "event": "push",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_started_at": "2026-03-01T10:03:00Z",
+                            "updated_at": "2026-03-01T10:06:00Z",
+                            "head_sha": "shared_sha_2",
+                            "head_branch": "feature/docs",
+                            "actor": {"login": "bob"},
+                        },
+                    ]
+                },
+            )
+        if "/pulls/101/files" in url:
+            pr_fetches.append(url)
+            return httpx.Response(
+                200,
+                json=[{"filename": "tests/test_api.py", "changes": 18}],
+            )
+        if "/commits/shared_sha_2" in url:
+            commit_fetches.append(url)
+            return httpx.Response(
+                200,
+                json={
+                    "stats": {"total": 12},
+                    "files": [{"filename": "docs/index.md", "changes": 12}],
+                },
+            )
+        return httpx.Response(404)
+
+    gh_http = httpx.Client(transport=httpx.MockTransport(gh_handler))
+
+    with TestClient(app):
+        with app.state.db.session() as db:
+            repo = RepositoryIntegration(
+                provider="github",
+                full_name="acme/web",
+                enabled=True,
+                created_at=datetime(2026, 3, 1, 9, 0, 0),
+            )
+            db.add(repo)
+            # Pre-existing legacy GitHub runs missing workflow_id, normalized name, branch/diff flags
+            for ext_id, wf_name, branch, st, fin in (
+                (
+                    "201",
+                    "CI Tests #101",
+                    "main",
+                    datetime(2026, 3, 1, 10, 0, 0),
+                    datetime(2026, 3, 1, 10, 8, 0),
+                ),
+                (
+                    "202",
+                    "Lint #102",
+                    "main",
+                    datetime(2026, 3, 1, 10, 2, 0),
+                    datetime(2026, 3, 1, 10, 5, 0),
+                ),
+                (
+                    "203",
+                    "Docs #102",
+                    "feature/docs",
+                    datetime(2026, 3, 1, 10, 3, 0),
+                    datetime(2026, 3, 1, 10, 6, 0),
+                ),
+            ):
+                r = Run(
+                    source="github",
+                    external_run_id=ext_id,
+                    run_attempt=1,
+                    repo="acme/web",
+                    workflow_id=None,
+                    workflow_name=wf_name,
+                    branch=branch,
+                    trigger_type="push",
+                    author="alice",
+                    files_changed=1,
+                    lines_changed=0,
+                    touches_dependencies=0,
+                    touches_ci_config=0,
+                    queue_depth_at_start=0,
+                    is_default_branch=0,
+                    touches_tests=0,
+                    docs_only=0,
+                    started_at=st,
+                )
+                db.add(r)
+                db.flush()
+                db.add(
+                    Outcome(
+                        run_id=r.id,
+                        failed=False,
+                        duration_s=(fin - st).total_seconds(),
+                        finished_at=fin,
+                        recorded_at=fin,
+                    )
+                )
+            # Bot run to test --clean-bots together with --resync-features
+            bot_run = Run(
+                source="github",
+                external_run_id="999",
+                run_attempt=1,
+                repo="acme/web",
+                workflow_name="Issue Manager",
+                trigger_type="issue_comment",
+                author="github-actions[bot]",
+                files_changed=1,
+                lines_changed=0,
+                touches_dependencies=0,
+                touches_ci_config=0,
+                queue_depth_at_start=0,
+                started_at=datetime(2026, 3, 1, 9, 30, 0),
+            )
+            db.add(bot_run)
+            db.commit()
+
+    orig_init = GitHubClient.__init__
+
+    def _patched_init(self, token=None, http_client=None):
+        orig_init(self, token=token, http_client=http_client or gh_http)
+
+    monkeypatch.setattr(GitHubClient, "__init__", _patched_init)
+
+    reingest_github_cli(
+        argparse.Namespace(
+            clean_bots=True,
+            resync_features=True,
+            limit=50,
+            train=False,
+            candidate="hist_gb",
+            seed=42,
+        )
+    )
+
+    assert len(pr_fetches) == 1
+    # shared_sha_2 appears on both run 202 and 203 -> fetched only once via GitHubClient cache
+    assert len(commit_fetches) == 1
+
+    with app.state.db.session() as db:
+        runs = list(db.scalars(select(Run).where(Run.repo == "acme/web").order_by(Run.started_at)).all())
+        assert [r.external_run_id for r in runs] == ["201", "202", "203"]
+        r201, r202, r203 = runs
+        assert r201.workflow_id == "77"
+        assert r201.workflow_name == "CI Tests"
+        assert r201.is_default_branch == 1
+        assert r201.touches_tests == 1
+        assert r201.docs_only == 0
+        assert r201.queue_depth_at_start == 0
+
+        assert r202.workflow_id == "88"
+        assert r202.workflow_name == "Lint"
+        assert r202.is_default_branch == 1
+        assert r202.docs_only == 1
+        assert r202.queue_depth_at_start == 1  # overlaps r201
+
+        assert r203.workflow_id == "89"
+        assert r203.workflow_name == "Docs"
+        assert r203.is_default_branch == 0
+        assert r203.docs_only == 1
+        assert r203.queue_depth_at_start == 2  # overlaps r201 and r202

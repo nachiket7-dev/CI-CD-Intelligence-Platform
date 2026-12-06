@@ -95,6 +95,7 @@ class RunOut(BaseModel):
     started_at: datetime
     status: RunStatus
     risk: float | None = None
+    backtest_risk: float | None = None
     model_version: str | None = None
 
 
@@ -157,6 +158,7 @@ class ReportOut(BaseModel):
     pr_curves: dict[str, list[dict[str, float]]]
     reliability: dict[str, list[dict[str, float]]]
     generalisation: list[GeneralisationRow] | None = None
+    test_predictions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class MetricSpread(BaseModel):
@@ -402,6 +404,7 @@ class CategoricalDriftRow(BaseModel):
 
 class DriftReportOut(BaseModel):
     model_version: str | None
+    window_mode: str = "live"
     reference_window: dict[str, str]
     live_window: dict[str, str]
     n_reference: int

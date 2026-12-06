@@ -31,7 +31,7 @@ def _latest(run: Run):
     return run.predictions[-1] if run.predictions else None
 
 
-def run_out(run: Run) -> RunOut:
+def run_out(run: Run, *, backtest_risk: float | None = None) -> RunOut:
     pred = _latest(run)
     status = "pending" if run.outcome is None else ("failed" if run.outcome.failed else "passed")
     return RunOut(
@@ -58,6 +58,7 @@ def run_out(run: Run) -> RunOut:
         started_at=run.started_at,
         status=status,
         risk=pred.probability if pred else None,
+        backtest_risk=backtest_risk,
         model_version=pred.model.version if pred else None,
     )
 
@@ -76,7 +77,7 @@ def prediction_out(run: Run) -> PredictionOut | None:
     )
 
 
-def run_detail(run: Run) -> RunDetailOut:
+def run_detail(run: Run, *, backtest_risk: float | None = None) -> RunDetailOut:
     pred, outcome = _latest(run), run.outcome
     event_clock = "simulated" if run.source == "simulator" else "system"
     trail = [TrailEvent(kind="started", label="Run started", at=run.started_at, clock=event_clock)]
@@ -101,7 +102,7 @@ def run_detail(run: Run) -> RunDetailOut:
         trail.append(
             TrailEvent(kind="recorded", label="Outcome recorded", at=outcome.recorded_at, clock="system")
         )
-    base = run_out(run)
+    base = run_out(run, backtest_risk=backtest_risk)
     return RunDetailOut(
         **base.model_dump(),
         prediction=prediction_out(run),
@@ -118,7 +119,13 @@ def model_out(record: ModelRecord) -> ModelOut:
 def report_out(record: ModelRecord) -> ReportOut:
     rep = dict(record.report)
     generalisation = rep.pop("generalisation", None)
-    return ReportOut(model=model_out(record), generalisation=generalisation, **rep)
+    test_predictions = rep.pop("test_predictions", []) or []
+    return ReportOut(
+        model=model_out(record),
+        generalisation=generalisation,
+        test_predictions=test_predictions,
+        **rep,
+    )
 
 
 def sweep_out(record: SweepRecord) -> SweepOut:

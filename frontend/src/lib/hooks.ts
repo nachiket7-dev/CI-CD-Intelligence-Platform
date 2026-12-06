@@ -74,11 +74,16 @@ export const useAblationLatest = (options?: { enabled?: boolean }) =>
 export const useRealDataLatest = (options?: { enabled?: boolean }) =>
   useQuery({ queryKey: ["realdata", "latest"], queryFn: api.latestRealdata, enabled: options?.enabled ?? true });
 
-export const useDrift = (recentRuns = 100, source?: string, options?: { enabled?: boolean }) => {
+export const useDrift = (
+  recentRuns = 100,
+  source?: string,
+  options?: { enabled?: boolean; allowEvalFallback?: boolean },
+) => {
   const { workspace } = useWorkspace();
+  const allowEvalFallback = options?.allowEvalFallback ?? true;
   return useQuery({
-    queryKey: ["drift", workspace, recentRuns, source],
-    queryFn: () => api.drift(recentRuns, source, workspace),
+    queryKey: ["drift", workspace, recentRuns, source, allowEvalFallback],
+    queryFn: () => api.drift(recentRuns, source, workspace, allowEvalFallback),
     enabled: options?.enabled ?? true,
   });
 };

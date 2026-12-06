@@ -74,8 +74,36 @@ def get_run(db: Session, run_id: int, workspace_id: int | None = None) -> Run:
     return run
 
 
+NON_CORE_WORKFLOWS = frozenset(
+    {
+        "lock inactive closed issues",
+        "deploy docs",
+        "build docs",
+        "create draft release",
+        "prepare release",
+        "zizmor",
+        "coverage status",
+        "labeler",
+    }
+)
+NON_CORE_PREFIXES = ("configured graph update", "issue manager")
+
+
+def apply_core_only_filter(stmt):
+    """Exclude repetitive doc, lint, release, and bot-chore workflows."""
+    lowered = func.lower(Run.workflow_name)
+    stmt = stmt.where(lowered.notin_(NON_CORE_WORKFLOWS))
+    for prefix in NON_CORE_PREFIXES:
+        stmt = stmt.where(~lowered.startswith(prefix))
+    return stmt
+
+
 def finished_runs_frame(
-    db: Session, source: str | None = None, workspace_id: int | None = None
+    db: Session,
+    source: str | None = None,
+    workspace_id: int | None = None,
+    *,
+    include_ids: bool = False,
 ) -> pd.DataFrame:
     """Finished runs: pre-run columns plus finished_at and failed (no duration, by design)."""
     ws_id = _resolve_ws_id(db, workspace_id)
@@ -89,12 +117,20 @@ def finished_runs_frame(
         stmt = stmt.where(Run.source == source)
     rows = db.execute(stmt).all()
     records = [
-        {**{c: getattr(r, c) for c in PRE_RUN_COLUMNS}, "finished_at": o.finished_at, "failed": o.failed}
+        {
+            **({"id": r.id} if include_ids else {}),
+            **{c: getattr(r, c) for c in PRE_RUN_COLUMNS},
+            "finished_at": o.finished_at,
+            "failed": o.failed,
+        }
         for r, o in rows
     ]
     frame = pd.DataFrame.from_records(records)
     if frame.empty:
-        return pd.DataFrame(columns=[*PRE_RUN_COLUMNS, "finished_at", "failed"])
+        cols = [*PRE_RUN_COLUMNS, "finished_at", "failed"]
+        if include_ids:
+            cols = ["id", *cols]
+        return pd.DataFrame(columns=cols)
     frame["started_at"] = pd.to_datetime(frame["started_at"])
     frame["finished_at"] = pd.to_datetime(frame["finished_at"])
     return frame
@@ -214,6 +250,7 @@ def counts(
     repo: str | None = None,
     source: str | None = None,
     workspace_id: int | None = None,
+    core_only: bool = False,
 ) -> dict[str, int]:
     ws_id = _resolve_ws_id(db, workspace_id)
     base = select(func.count()).select_from(Run).where(Run.workspace_id == ws_id)
@@ -221,6 +258,8 @@ def counts(
         base = base.where(Run.repo == repo)
     if source:
         base = base.where(Run.source == source)
+    if core_only:
+        base = apply_core_only_filter(base)
     total = db.scalar(base) or 0
     done = (
         select(func.count())
@@ -232,6 +271,8 @@ def counts(
         done = done.where(Run.repo == repo)
     if source:
         done = done.where(Run.source == source)
+    if core_only:
+        done = apply_core_only_filter(done)
     failed = db.scalar(done.where(Outcome.failed.is_(True))) or 0
     passed = db.scalar(done.where(Outcome.failed.is_(False))) or 0
     return {"total": total, "pending": total - failed - passed, "passed": passed, "failed": failed}

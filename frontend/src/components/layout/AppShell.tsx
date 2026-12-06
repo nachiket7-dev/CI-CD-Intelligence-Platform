@@ -32,6 +32,7 @@ export function AppShell() {
   const authenticated = Boolean(session.data?.authenticated);
   const githubOAuthEnabled = Boolean(session.data?.github_oauth_enabled);
   const user = session.data?.user ?? null;
+  const hasOperatorSession = authRequired && authenticated && !user;
   const showAdminOverride = searchParams.get("admin") === "1";
   const showLegacyTokenAuth = (!githubOAuthEnabled && authRequired) || showAdminOverride;
 
@@ -48,7 +49,7 @@ export function AppShell() {
     : "";
 
   const showUtilityStrip = Boolean(
-    activeModelText || user || githubOAuthEnabled || showLegacyTokenAuth,
+    activeModelText || user || githubOAuthEnabled || showLegacyTokenAuth || hasOperatorSession,
   );
 
   return (
@@ -59,38 +60,46 @@ export function AppShell() {
       >
         Skip to main content
       </a>
-      <header className="sticky top-0 z-(--z-sticky-nav) max-w-full overflow-hidden border-b border-rule bg-paper">
-        <div className="container flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-2 lg:h-14 lg:flex-nowrap lg:py-0">
-          <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-6">
-            <NavLink
-              to={hasUser ? `/?ws=${workspace}` : "/"}
-              aria-label="CI/CD Intelligence, home"
-              className="shrink-0 font-display text-title font-medium text-ink no-underline"
-            >
-              CI/CD Intelligence
-            </NavLink>
-            <nav aria-label="Main" className="-mx-2 flex min-w-0 flex-1 gap-1 overflow-x-auto">
-              {nav.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={hasUser ? `${item.to}?ws=${workspace}` : item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    cn(
-                      "inline-flex h-9 items-center rounded-pill px-3 text-sm font-medium whitespace-nowrap no-underline transition-colors duration-(--dur-micro) pointer-coarse:h-11",
-                      isActive ? "bg-paper-3 text-ink" : "text-ink-2 hover:bg-paper-3 hover:text-ink",
-                    )
-                  }
-                >
-                  {item.label}
-                </NavLink>
-              ))}
-            </nav>
-          </div>
+      <header className="sticky top-0 z-(--z-sticky-nav) max-w-full overflow-x-clip border-b border-rule bg-paper">
+        <div className="container flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 lg:h-14 lg:flex-nowrap lg:gap-x-6 lg:py-0">
+          <NavLink
+            to={hasUser ? `/?ws=${workspace}` : "/"}
+            aria-label="CI/CD Intelligence, home"
+            className="order-1 shrink-0 font-display text-title font-medium text-ink no-underline"
+          >
+            CI/CD Intelligence
+          </NavLink>
+          <nav
+            aria-label="Main"
+            className="order-3 flex w-full flex-wrap items-center gap-1 border-t border-rule pt-2 sm:order-2 sm:w-auto sm:flex-1 sm:border-t-0 sm:pt-0 lg:min-w-0 lg:flex-nowrap"
+          >
+            {nav.map((item) => (
+              <NavLink
+                key={item.to}
+                to={hasUser ? `${item.to}?ws=${workspace}` : item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  cn(
+                    "inline-flex h-9 items-center rounded-pill px-2.5 text-sm font-medium whitespace-nowrap no-underline transition-colors duration-(--dur-micro) sm:px-3 pointer-coarse:h-11",
+                    isActive ? "bg-paper-3 text-ink" : "text-ink-2 hover:bg-paper-3 hover:text-ink",
+                  )
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
           {showUtilityStrip && (
-            <div className="flex w-full flex-wrap items-center justify-between gap-2.5 border-t border-rule pt-2 lg:w-auto lg:shrink-0 lg:justify-end lg:border-t-0 lg:pt-0">
+            <div
+              className={cn(
+                "order-2 flex flex-wrap items-center gap-2 sm:order-3 sm:w-full sm:justify-between sm:border-t sm:border-rule sm:pt-2 lg:w-auto lg:shrink-0 lg:justify-end lg:border-t-0 lg:pt-0",
+                user || hasOperatorSession
+                  ? "w-full justify-between border-t border-rule pt-2"
+                  : "ml-auto justify-end sm:ml-0",
+              )}
+            >
               {activeModelText && (
-                <p className={cn("truncate text-xs text-muted lg:text-sm", user && "lg:hidden xl:block")}>
+                <p className={cn("hidden truncate text-xs text-muted sm:block lg:text-sm", user && "lg:hidden xl:block")}>
                   {activeModelText}
                 </p>
               )}
@@ -131,24 +140,28 @@ export function AppShell() {
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
-                  {githubOAuthEnabled && (!authenticated || !authRequired) && (
+                  {githubOAuthEnabled && !user && (
                     <a
                       href={loginHref}
-                      className="inline-flex h-9 items-center justify-center rounded-pill border border-rule-2 px-3.5 text-sm font-medium whitespace-nowrap text-ink no-underline transition-colors duration-(--dur-micro) hover:bg-paper-3 active:bg-paper pointer-coarse:h-11"
+                      className="inline-flex h-9 items-center justify-center rounded-pill border border-rule-2 px-3 text-sm font-medium whitespace-nowrap text-ink no-underline transition-colors duration-(--dur-micro) hover:bg-paper-3 active:bg-paper sm:px-3.5 pointer-coarse:h-11"
                     >
                       Sign in with GitHub
                     </a>
                   )}
-                  {showLegacyTokenAuth &&
-                    (authenticated ? (
+                  {hasOperatorSession ? (
+                    <>
+                      <span className="text-xs text-muted sm:text-sm">Operator session</span>
                       <Button type="button" variant="quiet" onClick={() => logout.mutate()}>
                         Sign out
                       </Button>
-                    ) : (
+                    </>
+                  ) : (
+                    showLegacyTokenAuth && (
                       <Button type="button" onClick={() => setShowAuth((s) => !s)}>
                         Operator sign in
                       </Button>
-                    ))}
+                    )
+                  )}
                 </div>
               )}
             </div>

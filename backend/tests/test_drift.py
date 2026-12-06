@@ -123,9 +123,19 @@ def test_api_drift_endpoint(tmp_path):
         simulate_into_db(db, settings, None, runs_per_scenario=200, seed=42, pending=0)
         train(db, settings, "hist_gb", seed=42)
 
-    # 1. No live runs after test window yet -> 404
+    # 1. No live runs after test window yet -> 404 by default
     r1 = client.get("/api/drift")
     assert r1.status_code == 404
+
+    # 1b. With allow_eval_fallback=true, returns baseline vs test window with window_mode="eval_fallback"
+    r_fb = client.get("/api/drift?allow_eval_fallback=true")
+    assert r_fb.status_code == 200
+    fb_data = r_fb.json()
+    assert fb_data["window_mode"] == "eval_fallback"
+    assert fb_data["n_reference"] > 0
+    assert fb_data["n_live"] > 0
+    assert "numeric_features" in fb_data
+    assert "categorical_features" in fb_data
 
     # 2. Add normal live runs
     r_live = client.post("/api/simulate/live", json={"count": 20, "drift": False})
@@ -134,9 +144,16 @@ def test_api_drift_endpoint(tmp_path):
     r2 = client.get("/api/drift")
     assert r2.status_code == 200
     data2 = r2.json()
+    assert data2["window_mode"] == "live"
     assert data2["n_live"] == 20
     assert "numeric_features" in data2
     assert "categorical_features" in data2
+
+    # Even with allow_eval_fallback=true, real live runs take precedence and report window_mode="live"
+    r2_fb = client.get("/api/drift?allow_eval_fallback=true")
+    assert r2_fb.status_code == 200
+    assert r2_fb.json()["window_mode"] == "live"
+    assert r2_fb.json()["n_live"] == 20
 
     # 3. Add live runs with drift
     r_drift = client.post("/api/simulate/live", json={"count": 50, "drift": True})
