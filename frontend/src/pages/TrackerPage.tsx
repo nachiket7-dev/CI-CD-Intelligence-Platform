@@ -224,7 +224,7 @@ export function TrackerView({ source }: { source?: string }) {
             }
             action={
               awaiting > 0 ? (
-                <Link to="/?status=pending" className="text-sm font-medium text-accent hover:underline">
+                <Link to="/runs?status=pending" className="text-sm font-medium text-accent hover:underline">
                   Open running runs
                 </Link>
               ) : (

@@ -361,6 +361,32 @@ export function DesignSystemPage() {
           />
         </Section>
 
+        <section aria-labelledby="ds-arch-grid" className="space-y-3">
+          <h2 id="ds-arch-grid">Architecture step grid</h2>
+          <div className="grid gap-px overflow-hidden rounded-card border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-4">
+            <div className="bg-paper-2 p-4">
+              <p className="num font-outlier text-sm text-cool">01</p>
+              <h3 className="mt-1.5 text-base font-medium text-ink">Collect pre-run signals</h3>
+              <p className="mt-1.5 text-sm text-ink-2">Hairline step cell inside a shared rule grid.</p>
+            </div>
+            <div className="bg-paper-2 p-4">
+              <p className="num font-outlier text-sm text-cool">02</p>
+              <h3 className="mt-1.5 text-base font-medium text-ink">Block future leakage</h3>
+              <p className="mt-1.5 text-sm text-ink-2">Flat surface cells separated by 1px rules.</p>
+            </div>
+            <div className="bg-paper-2 p-4">
+              <p className="num font-outlier text-sm text-cool">03</p>
+              <h3 className="mt-1.5 text-base font-medium text-ink">Calibrate, gate and persist</h3>
+              <p className="mt-1.5 text-sm text-ink-2">No nested borders or drop shadows.</p>
+            </div>
+            <div className="bg-paper-2 p-4">
+              <p className="num font-outlier text-sm text-cool">04</p>
+              <h3 className="mt-1.5 text-base font-medium text-ink">Score, monitor and explain</h3>
+              <p className="mt-1.5 text-sm text-ink-2">Measured index in cool blue, prose in Host Grotesk.</p>
+            </div>
+          </div>
+        </section>
+
         <Section title="The four data states">
           <p className="mb-4 text-sm text-muted">Every region that loads data draws all four. Wrap fetches in DataState.</p>
           <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">

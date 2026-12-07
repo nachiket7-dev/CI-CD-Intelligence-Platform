@@ -8,7 +8,8 @@ import { useWorkspace } from "@/lib/workspace";
 import { SyntheticBanner } from "../domain/SyntheticBanner";
 
 const NAV = [
-  { to: "/", label: "Runs", end: true },
+  { to: "/", label: "Overview", end: true },
+  { to: "/runs", label: "Runs" },
   { to: "/predict", label: "Risk check" },
   { to: "/monitor", label: "Monitor" },
   { to: "/models", label: "Models" },

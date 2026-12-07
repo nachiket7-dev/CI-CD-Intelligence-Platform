@@ -64,7 +64,7 @@ export function RunDetailPage() {
   return (
     <>
       <p className="mb-3 text-sm">
-        <Link to="/" className="text-ink-2">Back to runs</Link>
+        <Link to="/runs" className="text-ink-2">Back to runs</Link>
       </p>
       <DataState query={run} skeleton={<SkeletonRows rows={5} label="Loading run" />}>
         {(r) => {

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { RiskCell } from "@/components/domain/RiskCell";
@@ -20,15 +19,6 @@ import { useUrlState } from "@/lib/useUrlState";
 import { useWorkspace } from "@/lib/workspace";
 
 const PAGE_SIZE = 25;
-const EXPLAINER_STORAGE_KEY = "ci_intel_explainer_collapsed";
-
-function readExplainerCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(EXPLAINER_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 export function RunsPage() {
   const health = useHealth();
@@ -38,7 +28,6 @@ export function RunsPage() {
   const [sourceParam, setSourceParam] = useUrlState("source", "");
   const [coreParam, setCoreParam] = useUrlState("core", "0");
   const [page, setPage] = useUrlState("page", "0");
-  const [explainerCollapsed, setExplainerCollapsed] = useState<boolean>(readExplainerCollapsed);
   const defaultSource = workspace === "mine" || health.data?.mode === "live" ? "github" : "all";
   const source = sourceParam || defaultSource;
   const coreOnly = coreParam === "1";
@@ -64,18 +53,6 @@ export function RunsPage() {
   const change = (setter: (v: string) => void) => (v: string) => {
     setter(v);
     if (page !== "0") setPage("0");
-  };
-
-  const toggleExplainer = () => {
-    setExplainerCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(EXPLAINER_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        /* localStorage unavailable */
-      }
-      return next;
-    });
   };
 
   return (
@@ -115,78 +92,6 @@ export function RunsPage() {
           {(simulate.error ?? live.error)?.message}
         </p>
       )}
-      <Panel
-        className="mb-6"
-        title="How CI/CD Intelligence works"
-        action={
-          <Button
-            type="button"
-            variant="quiet"
-            aria-expanded={!explainerCollapsed}
-            onClick={toggleExplainer}
-          >
-            {explainerCollapsed ? "Show guide" : "Hide"}
-          </Button>
-        }
-      >
-        {!explainerCollapsed && (
-          <>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div>
-                <h3 className="text-sm font-medium text-ink">
-                  <span className="num mr-1.5 font-outlier text-cool">1.</span>{" "}
-                  Predict before CI runs
-                </h3>
-                <p className="mt-1 text-sm text-ink-2">
-                  Uses pre-run code churn, dependencies, retry attempt, streaks, and queue depth. Post-run duration and exit logs are strictly blocked.
-                </p>
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-ink">
-                  <span className="num mr-1.5 font-outlier text-cool">2.</span>{" "}
-                  Calibrated and gated
-                </h3>
-                <p className="mt-1 text-sm text-ink-2">
-                  Time-ordered training with Platt calibration, an automated promotion gate, and Postgres artifact storage for sub-10 ms scoring.
-                </p>
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-ink">
-                  <span className="num mr-1.5 font-outlier text-cool">3.</span>{" "}
-                  Triage impact and live loop
-                </h3>
-                <p className="mt-1 text-sm text-ink-2">
-                  Shows captured risk scores, out-of-sample calibration, and input drift, or connect your own repos via Sign in with GitHub.
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-rule pt-3 text-sm">
-              <button
-                type="button"
-                onClick={() => {
-                  setStatus("failed");
-                  setPage("0");
-                }}
-                className="font-medium text-accent hover:underline"
-              >
-                Inspect caught failures
-              </button>
-              <Link
-                to={hasUser ? `/predict?ws=${workspace}` : "/predict"}
-                className="font-medium text-ink-2 hover:text-ink hover:underline"
-              >
-                Try Risk check
-              </Link>
-              <Link
-                to={hasUser ? `/models?ws=${workspace}` : "/models"}
-                className="font-medium text-ink-2 hover:text-ink hover:underline"
-              >
-                View model gate
-              </Link>
-            </div>
-          </>
-        )}
-      </Panel>
       <Panel className="mb-6">
         <StatRow>
           <Stat

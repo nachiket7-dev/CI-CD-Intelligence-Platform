@@ -4,7 +4,7 @@ The locked system. Every Hallmark run reads this first and screens share it. Cha
 
 ## System
 - Genre: modern-minimal
-- Shape of the first page: app screen (the run ledger)
+- Shape of the first page: starter overview with live telemetry leading into the run ledger (/runs)
 - Theme: Console, graphite colourway (from Hallmark, `references/themes/console.md`)
 - Axes: dark / grotesk-sans / chromatic-amber, posture restrained
 - Signature: the prediction receipt, one risk reading set large in the measured face, then its signals and a trail showing the score came before the outcome
@@ -46,7 +46,7 @@ Colourways: graphite (shipped). `paper` (light) is defined in Hallmark's Console
 - Every control has hover, focus-visible, active, disabled and busy states.
 
 ## Layout and data
-- Shell: a top bar with four destinations. Add a sidebar only past about seven.
+- Shell: a top bar with four to five destinations. Add a sidebar only past about seven.
 - Tables before cards. Horizontal rules only, no outer border. Panels are one hairline surface and are never nested.
 - Every region that loads data draws four states through `DataState`: loading (a skeleton in the shape of the content), empty (what belongs here and the one action that fills it), error (what broke and what to do), full.
 - Filters, tabs and pages live in the URL (`useUrlState`).

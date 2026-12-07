@@ -10,14 +10,16 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
   test("complete lifecycle: generate dataset, score running run, finish it, verify on tracker, train weak model and see rejected, run sweep", async ({
     page,
   }) => {
-    // 1. Navigate to runs page and verify explainer panel + auth link
+    // 1. Navigate to Overview (/), verify live proof + starter guide, then open Runs (/runs)
     await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Catch CI failures before a run finishes" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign in with GitHub" }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Starter guide" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Live prediction specimen" })).toBeVisible();
+
+    await page.getByRole("link", { name: "Browse CI runs" }).first().click();
+    await expect(page).toHaveURL(/\/runs/);
     await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
-    await expect(page.getByText("How CI/CD Intelligence works")).toBeVisible();
-    await page.getByRole("button", { name: "Hide" }).click();
-    await expect(page.getByRole("button", { name: "Show guide" })).toBeVisible();
-    await page.getByRole("button", { name: "Show guide" }).click();
 
     // 2. Generate dataset
     await page.getByText("Sandbox tools").click();
@@ -120,7 +122,8 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
     fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
     const pages = [
-      { name: "runs", path: "/", readySelector: "h1:has-text('Runs')" },
+      { name: "overview", path: "/", readySelector: "a:has-text('Open full receipt')" },
+      { name: "runs", path: "/runs", readySelector: "h1:has-text('Runs')" },
       { name: "run-detail", path: "/runs/1", readySelector: "h1:has-text('Run 1')" },
       { name: "models", path: "/models", readySelector: "h1:has-text('Models')" },
       { name: "monitor-accuracy", path: "/monitor?tab=accuracy", readySelector: "h1:has-text('Monitor')" },
@@ -151,9 +154,9 @@ test.describe("CI/CD Intelligence E2E Flow", () => {
           const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
           expect(scrollWidth).toBeLessThanOrEqual(375);
 
-          // Ensure all 4 primary nav items remain visible inside the 375px viewport without clipping
+          // Ensure all 5 primary nav items remain visible inside the 375px viewport without clipping
           const nav = page.getByRole("navigation", { name: "Main" });
-          for (const label of ["Runs", "Risk check", "Monitor", "Models"]) {
+          for (const label of ["Overview", "Runs", "Risk check", "Monitor", "Models"]) {
             const box = await nav.getByRole("link", { name: label }).boundingBox();
             expect(box).not.toBeNull();
             expect(box!.x).toBeGreaterThanOrEqual(0);

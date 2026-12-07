@@ -4,7 +4,7 @@ Estimate how likely a CI run is to fail **before it finishes**, and show why.
 
 **Live demo:** [https://ci-cd-intelligence.onrender.com](https://ci-cd-intelligence.onrender.com) — synced with live GitHub Actions workflow runs (`fastapi/fastapi`, `pallets/flask`), with one-click presets in **Risk check** (`/predict`) open to all visitors, plus **Sign in with GitHub** personal workspaces where users can connect their own public repositories and score runs with either the **Shared platform model** or a **Custom workspace model**.
 
-A model trained strictly on pre-run metadata (commit/PR churn, changed test/docs/dependency/CI files, retry attempt, branch, rolling workflow/repository failure streaks, and causal concurrency queue depth) scores incoming CI runs before they finish. A promotion gate decides whether a candidate model may serve. Serialized model bundles persist directly in PostgreSQL (`BYTEA`) alongside their disk cache so predictions survive container restarts. A four-destination Console UI shows runs (`/`), interactive risk checks (`/predict`), operational accuracy/drift/webhooks (`/monitor`), and model governance (`/models`).
+A model trained strictly on pre-run metadata (commit/PR churn, changed test/docs/dependency/CI files, retry attempt, branch, rolling workflow/repository failure streaks, and causal concurrency queue depth) scores incoming CI runs before they finish. A promotion gate decides whether a candidate model may serve. Serialized model bundles persist directly in PostgreSQL (`BYTEA`) alongside their disk cache so predictions survive container restarts. A five-destination Console UI shows overview (`/`), runs (`/runs`), interactive risk checks (`/predict`), operational accuracy/drift/webhooks (`/monitor`), and model governance (`/models`).
 
 > **Data provenance:** Live views display synced GitHub Actions telemetry (`source=github`); sandbox and benchmark reports in [docs/RESULTS.md](docs/RESULTS.md) use synthetic runs from the seeded simulator (`source=simulator`). Both are strictly isolated and labelled in the UI.
 
@@ -31,8 +31,8 @@ flowchart LR
         REG --> SCORE["Shared Global or Custom Model Scoring + Occlusion Signals"]
     end
 
-    subgraph UI ["4-Destination Console UI"]
-        SCORE --> CONSOLE["Runs (/) · Risk check (/predict) · Monitor (/monitor) · Models (/models)"]
+    subgraph UI ["5-Destination Console UI"]
+        SCORE --> CONSOLE["Overview (/) · Runs (/runs) · Risk check (/predict) · Monitor (/monitor) · Models (/models)"]
         SCORE --> ALERTS["Slack / Discord / Sticky GitHub PR Comment"]
     end
 ```
@@ -61,7 +61,7 @@ npm run dev                       # http://localhost:5173
 No backend yet? `npm run dev:mock` runs the whole UI on in-memory sample data.
 
 Try it:
-- **Runs (`/`)**: View the executive status bar and click into any run for its pre-run causal trail and occlusion signals.
+- **Overview (`/`) & Runs (`/runs`)**: Start with live telemetry, a prediction specimen, and the 4-step starter guide on `/`, then open `/runs` to view the executive status bar and click into any run for its pre-run causal trail and occlusion signals.
 - **Risk check (`/predict`)**: Click a 1-click PR preset (*Routine small PR*, *Dependency upgrade*, *High-churn queue spike*) to inspect predicted risk, alert threshold check, and driving signals.
 - **Monitor (`/monitor`)**: Track live calibration accuracy (`?tab=accuracy`), PSI/KS input drift (`?tab=drift`), and repository webhooks/alerts (`?tab=integrations`).
 - **Models (`/models`)**: Review gate checks (`?tab=summary`), threshold trade-offs (`?tab=evaluation`), and multi-seed/ablation/real-data benchmarks (`?tab=research`).
@@ -137,7 +137,7 @@ Or deploy directly to Render using [render.yaml](render.yaml) and [Dockerfile.re
 
 ## Building the UI further with other coding tools
 
-The UI follows [Hallmark](https://github.com/Nutlope/hallmark), governed by [DESIGN.md](DESIGN.md) (Console graphite colourway, 4 top-bar destinations, flat hairline surfaces), [AGENTS.md](AGENTS.md), and `/design` (dev-only component showroom). Verify with `npm run dev:mock` and `npm run slop`.
+The UI follows [Hallmark](https://github.com/Nutlope/hallmark), governed by [DESIGN.md](DESIGN.md) (Console graphite colourway, 4 to 5 top-bar destinations, flat hairline surfaces), [AGENTS.md](AGENTS.md), and `/design` (dev-only component showroom). Verify with `npm run dev:mock` and `npm run slop`.
 
 ## Layout
 

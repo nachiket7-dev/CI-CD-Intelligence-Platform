@@ -27,6 +27,7 @@ import {
   SAMPLE_WORKSPACE,
 } from "@/lib/mocks";
 import { riskBand } from "@/lib/risk";
+import { LandingPage } from "@/pages/LandingPage";
 import { ModelsPage } from "@/pages/ModelsPage";
 import { RunsPage } from "@/pages/RunsPage";
 import { TrackerView } from "@/pages/TrackerPage";
@@ -517,9 +518,10 @@ describe("IntegrationPanel & RiskCalculator", () => {
 });
 
 describe("App navigation & redirects", () => {
-  it("renders the 4 primary destinations in the top bar", async () => {
+  it("renders the 5 primary destinations in the top bar", async () => {
     render(wrap(<App />, ["/"]));
     const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(nav).toHaveTextContent("Overview");
     expect(nav).toHaveTextContent("Runs");
     expect(nav).toHaveTextContent("Risk check");
     expect(nav).toHaveTextContent("Monitor");
@@ -561,8 +563,8 @@ describe("GitHub auth, workspace switcher, model switch & repo importer", () => 
     });
 
     render(wrap(<App />, ["/"]));
-    const signInLink = await screen.findByRole("link", { name: "Sign in with GitHub" });
-    expect(signInLink).toHaveAttribute(
+    const signInLinks = await screen.findAllByRole("link", { name: "Sign in with GitHub" });
+    expect(signInLinks[0]).toHaveAttribute(
       "href",
       "/api/auth/github/login?next=%2Fmonitor%3Ftab%3Dintegrations",
     );
@@ -665,7 +667,8 @@ describe("GitHub auth, workspace switcher, model switch & repo importer", () => 
     });
 
     render(wrap(<App />, ["/"]));
-    expect(await screen.findByRole("link", { name: "Sign in with GitHub" })).toBeInTheDocument();
+    const signInLinks = await screen.findAllByRole("link", { name: "Sign in with GitHub" });
+    expect(signInLinks.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Operator session")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
@@ -797,9 +800,8 @@ describe("GitHub auth, workspace switcher, model switch & repo importer", () => 
   });
 });
 
-describe("Recruiter polish: RunsPage explainer & Core CI, ModelsPage dead drivers, TrackerView fallback", () => {
-  it("renders dismissible 3-step explainer and Core CI only toggle on RunsPage", async () => {
-    window.localStorage.clear();
+describe("Recruiter polish: Core CI toggle, ModelsPage dead drivers, TrackerView fallback", () => {
+  it("renders Core CI only toggle on RunsPage", async () => {
     vi.spyOn(api, "health").mockResolvedValue({
       status: "ok",
       mode: "live",
@@ -815,19 +817,13 @@ describe("Recruiter polish: RunsPage explainer & Core CI, ModelsPage dead driver
       repos: ["fastapi/fastapi"],
     });
 
-    render(wrap(<RunsPage />, ["/"]));
-    expect(await screen.findByText("How CI/CD Intelligence works")).toBeInTheDocument();
-    expect(screen.getByText(/Predict before CI runs/i)).toBeInTheDocument();
+    render(wrap(<RunsPage />, ["/runs"]));
+    expect(await screen.findByRole("button", { name: "Core CI only" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Core CI only" }));
     expect(runsSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({ core_only: true }),
     );
-
-    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
-    expect(window.localStorage.getItem("ci_intel_explainer_collapsed")).toBe("1");
-    expect(screen.queryByText(/Predict before CI runs/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show guide" })).toBeInTheDocument();
   });
 
   it("filters <= 0.0001 dead importance rows on ModelsPage", async () => {
@@ -882,5 +878,97 @@ describe("Recruiter polish: RunsPage explainer & Core CI, ModelsPage dead driver
     ).toBeInTheDocument();
     expect(screen.getByText("Held-out test runs")).toBeInTheDocument();
     expect(screen.getByText("Held-out test predictions")).toBeInTheDocument();
+  });
+});
+
+describe("LandingPage", () => {
+  it("renders loading skeletons while queries are pending", () => {
+    vi.spyOn(api, "health").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "runs").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "report").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "authSession").mockReturnValue(new Promise(() => undefined));
+
+    render(wrap(<LandingPage />, ["/"]));
+    expect(screen.getByRole("heading", { name: "Catch CI failures before a run finishes" })).toBeInTheDocument();
+    expect(screen.getAllByRole("status").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("renders live telemetry, specimen receipt, and starter guide links", async () => {
+    vi.spyOn(api, "authSession").mockResolvedValue({
+      auth_required: true,
+      authenticated: false,
+      github_oauth_enabled: true,
+      user: null,
+      active_workspace: "public",
+    });
+    vi.spyOn(api, "health").mockResolvedValue({
+      status: "ok",
+      mode: "live",
+      auth_required: true,
+      connected_repos: 2,
+      active_model: "v004-hist_gb",
+      active_model_source: "github",
+      active_model_threshold: 0.35,
+      runs: { total: 711, pending: 0, passed: 601, failed: 110 },
+      scenarios: [],
+    });
+    vi.spyOn(api, "report").mockResolvedValue(SAMPLE_REPORT);
+    vi.spyOn(api, "runs").mockResolvedValue({
+      items: [
+        {
+          id: 42,
+          repo: "fastapi/fastapi",
+          workflow_name: "Test Suite",
+          trigger_type: "pull_request",
+          author: "dev-1",
+          files_changed: 5,
+          lines_changed: 214,
+          touches_dependencies: true,
+          touches_ci_config: false,
+          queue_depth_at_start: 3,
+          started_at: "2026-02-10T09:12:00",
+          status: "failed",
+          risk: null,
+          backtest_risk: 0.68,
+          model_version: "v004-hist_gb",
+        },
+      ],
+      counts: { total: 1, pending: 0, passed: 0, failed: 1 },
+      repos: ["fastapi/fastapi"],
+    });
+
+    render(wrap(<LandingPage />, ["/"]));
+    expect(await screen.findByText("68%")).toBeInTheDocument();
+    expect(screen.getByText("Out-of-sample test score")).toBeInTheDocument();
+    expect(screen.getByText("fastapi/fastapi")).toBeInTheDocument();
+    expect(screen.getByText("Test Suite")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full receipt" })).toHaveAttribute("href", "/runs/42");
+    expect(screen.getByText("v004-hist_gb")).toBeInTheDocument();
+    expect(screen.getByText("711")).toBeInTheDocument();
+    expect(screen.getByText("Top-15% capture")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with GitHub" })).toBeInTheDocument();
+
+    expect(screen.getByRole("link", { name: "Open failed runs" })).toHaveAttribute("href", "/runs?status=failed");
+    expect(screen.getByRole("link", { name: "Open Risk check" })).toHaveAttribute("href", "/predict");
+    expect(screen.getByRole("link", { name: "Open Monitor" })).toHaveAttribute("href", "/monitor");
+    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+  });
+
+  it("renders error state when telemetry queries fail", async () => {
+    vi.spyOn(api, "health").mockRejectedValue(new Error("Backend unreachable"));
+    vi.spyOn(api, "runs").mockRejectedValue(new Error("Backend unreachable"));
+    vi.spyOn(api, "report").mockRejectedValue(new Error("Backend unreachable"));
+    vi.spyOn(api, "authSession").mockResolvedValue({
+      auth_required: false,
+      authenticated: false,
+      github_oauth_enabled: false,
+      user: null,
+      active_workspace: "public",
+    });
+
+    render(wrap(<LandingPage />, ["/"]));
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.length).toBeGreaterThanOrEqual(1);
+    expect(alerts[0]).toHaveTextContent("Backend unreachable");
   });
 });
