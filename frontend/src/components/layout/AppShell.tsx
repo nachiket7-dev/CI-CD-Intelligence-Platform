@@ -62,7 +62,7 @@ export function AppShell() {
         Skip to main content
       </a>
       <header className="sticky top-0 z-(--z-sticky-nav) max-w-full overflow-x-clip border-b border-rule bg-paper">
-        <div className="container flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 lg:h-14 lg:flex-nowrap lg:gap-x-6 lg:py-0">
+        <div className="container flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 xl:h-14 xl:flex-nowrap xl:gap-x-6 xl:py-0">
           <NavLink
             to={hasUser ? `/?ws=${workspace}` : "/"}
             aria-label="CI/CD Intelligence, home"
@@ -72,7 +72,7 @@ export function AppShell() {
           </NavLink>
           <nav
             aria-label="Main"
-            className="order-3 flex w-full flex-wrap items-center gap-1 border-t border-rule pt-2 sm:order-2 sm:w-auto sm:flex-1 sm:border-t-0 sm:pt-0 lg:min-w-0 lg:flex-nowrap"
+            className="order-3 flex w-full flex-wrap items-center gap-1 border-t border-rule pt-2 sm:order-2 sm:w-auto sm:flex-1 sm:border-t-0 sm:pt-0 xl:flex-none xl:shrink-0 xl:flex-nowrap"
           >
             {nav.map((item) => (
               <NavLink
@@ -93,14 +93,14 @@ export function AppShell() {
           {showUtilityStrip && (
             <div
               className={cn(
-                "order-2 flex flex-wrap items-center gap-2 sm:order-3 sm:w-full sm:justify-between sm:border-t sm:border-rule sm:pt-2 lg:w-auto lg:shrink-0 lg:justify-end lg:border-t-0 lg:pt-0",
+                "order-2 flex flex-wrap items-center gap-2 sm:order-3 sm:w-full sm:justify-between sm:border-t sm:border-rule sm:pt-2 xl:w-auto xl:shrink-0 xl:justify-end xl:border-t-0 xl:pt-0",
                 user || hasOperatorSession
                   ? "w-full justify-between border-t border-rule pt-2"
                   : "ml-auto justify-end sm:ml-0",
               )}
             >
               {activeModelText && (
-                <p className={cn("hidden truncate text-xs text-muted sm:block lg:text-sm", user && "lg:hidden xl:block")}>
+                <p className={cn("hidden truncate text-xs text-muted sm:block xl:text-sm", user && "sm:hidden 2xl:block")}>
                   {activeModelText}
                 </p>
               )}
