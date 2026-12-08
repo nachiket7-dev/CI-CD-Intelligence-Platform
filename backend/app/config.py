@@ -40,6 +40,7 @@ class Settings:
     workspace_max_repos: int = 2
     workspace_max_sync_limit: int = 400
     workspace_min_train_runs: int = 150
+    workspace_min_train_failures: int = 5
     public_base_url: str = "http://localhost:5173"
     enable_scheduler: bool = False
     scheduler_interval_s: int = 300
@@ -92,6 +93,9 @@ class Settings:
             ),
             workspace_min_train_runs=int(
                 os.getenv("CI_INTEL_WORKSPACE_MIN_TRAIN_RUNS", d.workspace_min_train_runs)
+            ),
+            workspace_min_train_failures=int(
+                os.getenv("CI_INTEL_WORKSPACE_MIN_TRAIN_FAILURES", d.workspace_min_train_failures)
             ),
             public_base_url=os.getenv("CI_INTEL_PUBLIC_BASE_URL", d.public_base_url).rstrip("/"),
             enable_scheduler=enable_scheduler,

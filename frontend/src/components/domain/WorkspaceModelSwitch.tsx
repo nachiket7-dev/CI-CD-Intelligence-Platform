@@ -20,9 +20,14 @@ export function WorkspaceModelSwitch({
   onTrainCustom,
 }: WorkspaceModelSwitchProps) {
   const minRuns = Math.max(1, workspace.min_custom_runs);
+  const minFailures = Math.max(1, workspace.min_custom_failures);
   const finished = Math.max(0, workspace.finished_github_runs);
-  const readyForCustom = finished >= minRuns;
+  const failed = Math.max(0, workspace.failed_github_runs);
+  const hasEnoughRuns = finished >= minRuns;
+  const hasEnoughFailures = failed >= minFailures;
+  const readyForCustom = hasEnoughRuns && hasEnoughFailures;
   const remaining = Math.max(0, minRuns - finished);
+  const remainingFailures = Math.max(0, minFailures - failed);
   const progressPct = Math.min(100, (finished / minRuns) * 100);
 
   return (
@@ -55,13 +60,21 @@ export function WorkspaceModelSwitch({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-ink">Custom workspace model</h3>
           <Badge tone={workspace.model_mode === "custom" ? "person" : readyForCustom ? "cool" : "neutral"}>
-            {workspace.model_mode === "custom" ? "Selected" : readyForCustom ? "Ready" : "Needs more runs"}
+            {workspace.model_mode === "custom"
+              ? "Selected"
+              : readyForCustom
+                ? "Ready"
+                : hasEnoughRuns
+                  ? "Needs failed runs"
+                  : "Needs more runs"}
           </Badge>
         </div>
         <p className="mt-2 text-sm text-muted">
           Train a dedicated model on your workspace&apos;s finished GitHub runs (
           <span className="num font-outlier text-ink">{finished}</span> /{" "}
-          <span className="num font-outlier text-ink">{minRuns}</span> ready).
+          <span className="num font-outlier text-ink">{minRuns}</span> runs,{" "}
+          <span className="num font-outlier text-ink">{failed}</span> /{" "}
+          <span className="num font-outlier text-ink">{minFailures}</span> failed).
         </p>
         <div aria-hidden="true" className="mt-2.5 h-1 rounded-pill bg-paper-3">
           <div className="h-full rounded-pill bg-cool" style={{ width: `${Math.max(2, progressPct)}%` }} />
@@ -71,10 +84,17 @@ export function WorkspaceModelSwitch({
             Workspace model: <span className="num font-outlier text-cool">{workspace.custom_model_version}</span>
           </p>
         )}
-        {!readyForCustom && (
+        {!hasEnoughRuns && (
           <p className="mt-2.5 text-sm text-muted">
             Sync <span className="num font-outlier text-ink">{remaining}</span> more finished GitHub{" "}
             {remaining === 1 ? "run" : "runs"} before training a custom model.
+          </p>
+        )}
+        {hasEnoughRuns && !hasEnoughFailures && (
+          <p className="mt-2.5 text-sm text-muted">
+            Need <span className="num font-outlier text-ink">{remainingFailures}</span> more failed{" "}
+            {remainingFailures === 1 ? "run" : "runs"} before custom training. Keep the shared platform model
+            selected on clean repositories or connect an active repo with CI failures.
           </p>
         )}
         {canEdit && (readyForCustom || Boolean(workspace.custom_model_version)) && (

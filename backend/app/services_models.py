@@ -93,6 +93,14 @@ def train(
     ws_id = workspace_id if workspace_id is not None else public_ws.id
     min_runs = MIN_RUNS if ws_id == public_ws.id else settings.workspace_min_train_runs
     frame = finished_runs_frame(db, source=source, workspace_id=ws_id, include_ids=True)
+    if ws_id != public_ws.id and source == "github" and len(frame) >= min_runs:
+        n_failed = int(frame["failed"].sum())
+        if n_failed < settings.workspace_min_train_failures:
+            raise DomainError(
+                f"Found {n_failed} failed GitHub runs out of {len(frame)} finished runs "
+                f"(need at least {settings.workspace_min_train_failures} failures to train a custom model). "
+                "Keep Shared platform model mode enabled or connect a repository with more CI failures."
+            )
     try:
         exp = run_experiment(
             frame,

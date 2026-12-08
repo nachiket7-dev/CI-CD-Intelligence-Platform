@@ -389,6 +389,9 @@ def test_shared_vs_custom_model_routing_and_causal_history_isolation(tmp_path) -
         assert ws_b_info["model_mode"] == "custom"
         assert ws_b_info["custom_model_version"] == bob_model["version"]
         assert ws_b_info["shared_model_version"] == pub_model["version"]
+        assert ws_b_info["finished_github_runs"] == 160
+        assert ws_b_info["failed_github_runs"] >= 5
+        assert ws_b_info["min_custom_failures"] == 5
 
         pred_b_custom = bob.post("/api/predict?workspace=mine", json=payload).json()
         assert pred_b_custom["model_version"] == bob_model["version"]
@@ -471,3 +474,46 @@ def test_workspace_webhook_signature_and_non_admin_quotas(tmp_path) -> None:
         assert res.json()["created"] is True
         assert alice.get("/api/runs?workspace=mine").json()["counts"]["total"] == 1
         assert anon.get("/api/runs?workspace=public").json()["counts"]["total"] == 0
+
+
+def test_clean_repo_with_enough_runs_but_few_failures_reports_409(tmp_path) -> None:
+    settings = Settings(
+        database_url="sqlite://",
+        models_dir=tmp_path / "models",
+        auth_required=True,
+        admin_token="adm",
+        session_secret="sec",
+        github_client_id="cid",
+        github_client_secret="csec",
+        workspace_min_train_runs=150,
+        workspace_min_train_failures=5,
+    )
+    app = create_app(settings)
+    app.state.oauth_http_client = httpx.Client(
+        transport=_oauth_transport({"code_clean": {"id": 303, "login": "clean-dev"}})
+    )
+    with TestClient(app) as client:
+        _login_oauth(client, "code_clean")
+        with app.state.db.session() as db:
+            ws = db.scalar(select(Workspace).where(Workspace.slug == "gh-303"))
+            assert ws is not None
+            _seed_github_runs(
+                db, workspace_id=ws.id, repo="clean-dev/app", count=160, always_fail=False, id_offset=9000
+            )
+            runs = list(db.scalars(select(Run).where(Run.workspace_id == ws.id).order_by(Run.id.asc())).all())
+            runs[10].outcome.failed = True
+            runs[100].outcome.failed = True
+            db.commit()
+
+        ws_info = client.get("/api/workspaces/current?workspace=mine").json()
+        assert ws_info["finished_github_runs"] == 160
+        assert ws_info["failed_github_runs"] == 2
+        assert ws_info["min_custom_failures"] == 5
+
+        res = client.post(
+            "/api/models/train?workspace=mine",
+            json={"candidate": "hist_gb", "seed": 42, "source": "github"},
+        )
+        assert res.status_code == 409
+        assert "2 failed GitHub runs" in res.json()["detail"]
+        assert "Shared platform model" in res.json()["detail"]

@@ -431,7 +431,9 @@ export interface Workspace {
   shared_model_version?: string | null;
   custom_model_version?: string | null;
   finished_github_runs: number;
+  failed_github_runs: number;
   min_custom_runs: number;
+  min_custom_failures: number;
   max_repos: number;
   max_sync_limit: number;
 }

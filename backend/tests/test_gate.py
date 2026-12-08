@@ -85,6 +85,39 @@ def test_rare_event_gate_and_small_sample_calibration(frame):
     tiny.loc[290, "failed"] = True  # test positive
     exp = run_experiment(tiny, seed=3, candidate_kind="hist_gb")
     assert 0.0 <= exp.metrics["candidate"]["brier"] <= 1.0
+    # Rare-regime (~4% prevalence) uses dampened weighting with Bayes logit_offset prior restoration
+    assert exp.model.logit_offset > 0.0
+    assert exp.model.calibrator is None  # skipped because n_val_pos < 3
+    # Uncalibrated-raw Brier would be higher without logit_offset prior restoration
+    assert exp.metrics["candidate"]["brier"] < exp.metrics["candidate"]["brier_uncalibrated"] + 0.01
+
+    # Backward compatibility: legacy pickled CalibratedModel without logit_offset still scores cleanly
+    from app.ml.features import build_features
+
+    delattr(exp.model, "logit_offset")
+    legacy_feats = build_features(tiny.iloc[:10], tiny.iloc[:10]).iloc[:5]
+    legacy_probs = exp.model.predict_proba(legacy_feats)
+    assert legacy_probs.shape == (5, 2)
+    assert ((legacy_probs >= 0.0) & (legacy_probs <= 1.0)).all()
+
+
+def test_single_class_and_empty_window_errors_are_actionable(frame):
+    import pytest
+
+    all_pass = frame.iloc[:320].copy().reset_index(drop=True)
+    all_pass["failed"] = False
+    with pytest.raises(ValueError) as exc_all:
+        run_experiment(all_pass, seed=1, candidate_kind="hist_gb")
+    msg_all = str(exc_all.value)
+    assert "passed" in msg_all and "320" in msg_all and "Shared" in msg_all
+
+    no_test_fail = all_pass.copy()
+    no_test_fail.loc[10, "failed"] = True
+    no_test_fail.loc[210, "failed"] = True
+    with pytest.raises(ValueError) as exc_split:
+        run_experiment(no_test_fail, seed=1, candidate_kind="hist_gb")
+    msg_split = str(exc_split.value)
+    assert "train:" in msg_split and "validation:" in msg_split and "test:" in msg_split
 
 
 def test_threshold_grid_and_recommended_threshold():

@@ -464,29 +464,35 @@ export function ModelsPage() {
                 isEmpty={(d) => d.length === 0}
                 empty={
                   workspace === "mine" ? (
-                    <EmptyState
-                      title="No custom workspace models yet"
-                      body={
-                        workspaceQuery.data &&
-                        workspaceQuery.data.finished_github_runs < workspaceQuery.data.min_custom_runs
-                          ? `Your workspace currently uses the shared platform model. Sync at least ${workspaceQuery.data.min_custom_runs} finished GitHub runs to train a custom workspace model.`
-                          : "Train a custom candidate model on your workspace's finished GitHub runs."
-                      }
-                      action={
-                        canOperate &&
-                        workspaceQuery.data &&
-                        workspaceQuery.data.finished_github_runs >= workspaceQuery.data.min_custom_runs ? (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            busy={train.isPending || (isJobRunning && activeJobKind === "train")}
-                            onClick={() => startTrain("hist_gb")}
-                          >
-                            Train custom model
-                          </Button>
-                        ) : undefined
-                      }
-                    />
+                    (() => {
+                      const wsData = workspaceQuery.data;
+                      const hasEnoughRuns = Boolean(wsData && wsData.finished_github_runs >= wsData.min_custom_runs);
+                      const hasEnoughFailures = Boolean(wsData && wsData.failed_github_runs >= wsData.min_custom_failures);
+                      const ready = hasEnoughRuns && hasEnoughFailures;
+                      const emptyBody = !wsData || !hasEnoughRuns
+                        ? `Your workspace currently uses the shared platform model. Sync at least ${wsData?.min_custom_runs ?? 150} finished GitHub runs to train a custom workspace model.`
+                        : !hasEnoughFailures
+                          ? `Your workspace currently uses the shared platform model. ${wsData.finished_github_runs} finished runs are synced, with ${wsData.failed_github_runs} of ${wsData.min_custom_failures} failed runs needed before custom training.`
+                          : "Train a custom candidate model on your workspace's finished GitHub runs.";
+                      return (
+                        <EmptyState
+                          title="No custom workspace models yet"
+                          body={emptyBody}
+                          action={
+                            canOperate && ready ? (
+                              <Button
+                                type="button"
+                                variant="primary"
+                                busy={train.isPending || (isJobRunning && activeJobKind === "train")}
+                                onClick={() => startTrain("hist_gb")}
+                              >
+                                Train custom model
+                              </Button>
+                            ) : undefined
+                          }
+                        />
+                      );
+                    })()
                   ) : (
                     <EmptyState
                       title="No models yet"

@@ -235,12 +235,27 @@ export function DesignSystemPage() {
             onTrainCustom={() => undefined}
           />
           <div className="mt-6 border-t border-rule pt-5">
+            <h3 className="mb-3 text-sm text-muted">Clean repo with too few failures</h3>
+            <WorkspaceModelSwitch
+              workspace={{
+                ...SAMPLE_WORKSPACE,
+                finished_github_runs: 185,
+                failed_github_runs: 1,
+                custom_model_version: null,
+              }}
+              canEdit
+              onSelectMode={() => undefined}
+              onTrainCustom={() => undefined}
+            />
+          </div>
+          <div className="mt-6 border-t border-rule pt-5">
             <h3 className="mb-3 text-sm text-muted">Custom model ready</h3>
             <WorkspaceModelSwitch
               workspace={{
                 ...SAMPLE_WORKSPACE,
                 model_mode: "custom",
                 finished_github_runs: 185,
+                failed_github_runs: 18,
                 custom_model_version: "v002-hist_gb",
               }}
               canEdit

@@ -722,7 +722,9 @@ export const SAMPLE_WORKSPACE: Workspace = {
   shared_model_version: "v001-hist_gb",
   custom_model_version: null,
   finished_github_runs: 48,
+  failed_github_runs: 6,
   min_custom_runs: 150,
+  min_custom_failures: 5,
   max_repos: 2,
   max_sync_limit: 400,
 };
@@ -862,7 +864,9 @@ export async function mockRequest<T>(
       shared_model_version: models.find((m) => m.status === "active")?.version ?? null,
       custom_model_version: null,
       finished_github_runs: 0,
+      failed_github_runs: 0,
       min_custom_runs: 150,
+      min_custom_failures: 5,
       max_repos: 10,
       max_sync_limit: 400,
     });

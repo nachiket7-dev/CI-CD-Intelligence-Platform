@@ -47,6 +47,9 @@ def build_estimator(
     seed: int,
     categorical_cols: list[str] = CATEGORICAL_FEATURES,
     numeric_cols: list[str] = NUMERIC_FEATURES,
+    *,
+    min_samples_leaf: int = 20,
+    l2_regularization: float = 1.0,
 ):
     if kind == "majority":
         return DummyClassifier(strategy="prior")
@@ -58,8 +61,8 @@ def build_estimator(
             learning_rate=0.06,
             max_iter=250,
             max_depth=4,
-            min_samples_leaf=20,
-            l2_regularization=1.0,
+            min_samples_leaf=min_samples_leaf,
+            l2_regularization=l2_regularization,
             random_state=seed,
         )
     elif kind == "random_forest":
@@ -77,17 +80,25 @@ def _logit(p: np.ndarray) -> np.ndarray:
 
 
 class CalibratedModel:
-    """A fitted pipeline plus an optional Platt (1-D logistic) calibrator fitted on held-out runs."""
+    """A fitted pipeline plus Bayes prior-shift correction and optional Platt calibrator."""
 
-    def __init__(self, base: Any, calibrator: LogisticRegression | None = None):
+    def __init__(
+        self,
+        base: Any,
+        calibrator: LogisticRegression | None = None,
+        logit_offset: float = 0.0,
+    ):
         self.base = base
         self.calibrator = calibrator
+        self.logit_offset = float(logit_offset)
 
     def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
         raw = self.base.predict_proba(X)[:, 1]
+        adj_logits = _logit(raw) - float(getattr(self, "logit_offset", 0.0))
         if self.calibrator is None:
-            return np.column_stack([1 - raw, raw])
-        cal = self.calibrator.predict_proba(_logit(raw).reshape(-1, 1))[:, 1]
+            cal = 1.0 / (1.0 + np.exp(-np.clip(adj_logits, -30.0, 30.0)))
+        else:
+            cal = self.calibrator.predict_proba(adj_logits.reshape(-1, 1))[:, 1]
         return np.column_stack([1 - cal, cal])
 
 
@@ -137,7 +148,11 @@ def run_experiment(
     if len(runs) < min_runs:
         raise ValueError(f"Need at least {min_runs} finished runs to train; found {len(runs)}.")
     if runs["failed"].nunique() < 2:
-        raise ValueError("Every finished run has the same outcome, so there is nothing to learn.")
+        outcome_word = "failed" if bool(runs["failed"].iloc[0]) else "passed"
+        raise ValueError(
+            f"All {len(runs)} finished runs {outcome_word}, so there is nothing to learn. "
+            "Keep Shared platform model mode enabled or connect a repository with historical CI failures."
+        )
 
     if holdout_repo is not None:
         if holdout_repo not in runs["repo"].values:
@@ -150,8 +165,9 @@ def run_experiment(
                 f"found {len(main_runs)} after holding out '{holdout_repo}'."
             )
         if main_runs["failed"].nunique() < 2:
+            outcome_word = "failed" if bool(main_runs["failed"].iloc[0]) else "passed"
             raise ValueError(
-                "Every finished training run has the same outcome, so there is nothing to learn."
+                f"All {len(main_runs)} finished training runs {outcome_word}, so there is nothing to learn."
             )
         if test_runs.empty:
             raise ValueError(f"Holdout repo '{holdout_repo}' has no test runs.")
@@ -179,19 +195,55 @@ def run_experiment(
     y_tr, y_va, y_te = y[tr.to_numpy()], y[va.to_numpy()], y[te.to_numpy()]
 
     if len(np.unique(y_tr)) < 2 or len(np.unique(y_va)) < 2 or len(np.unique(y_te)) < 2:
-        raise ValueError("Train, validation, and test windows must each contain both passed and failed runs.")
+        raise ValueError(
+            "Custom training needs both passed and failed runs in every chronological window "
+            f"(train: {int(y_tr.sum())}/{len(y_tr)} failed, "
+            f"validation: {int(y_va.sum())}/{len(y_va)} failed, "
+            f"test: {int(y_te.sum())}/{len(y_te)} failed). "
+            "Keep Shared platform model mode enabled, sync more history, "
+            "or connect an active repository with distributed failures."
+        )
+
+    n_train = len(y_tr)
+    n_tr_pos = int(np.sum(y_tr == 1))
+    n_tr_neg = n_train - n_tr_pos
+    prevalence_tr = n_tr_pos / max(1, n_train)
+
+    is_rare_regime = prevalence_tr < 0.12 and n_tr_neg > n_tr_pos > 0
+    pos_w = min(4.0, float(np.sqrt(n_tr_neg / n_tr_pos))) if is_rare_regime else 1.0
+    cand_leaf = (20 if n_train >= 300 else max(8, n_train // 20)) if is_rare_regime else 20
+    cand_l2 = 2.0 if (is_rare_regime and n_tr_pos < 25) else 1.0
 
     fitted = {}
     for name, kind in (("majority", "majority"), ("logreg", "logreg"), ("candidate", candidate_kind)):
-        est = build_estimator(kind, seed, categorical_cols=cat_cols, numeric_cols=num_cols)
-        est.fit(X_tr, y_tr)
+        if name == "candidate":
+            est = build_estimator(
+                kind,
+                seed,
+                categorical_cols=cat_cols,
+                numeric_cols=num_cols,
+                min_samples_leaf=cand_leaf,
+                l2_regularization=cand_l2,
+            )
+        else:
+            est = build_estimator(kind, seed, categorical_cols=cat_cols, numeric_cols=num_cols)
+        if name == "candidate" and pos_w > 1.0 and kind in ("hist_gb", "random_forest"):
+            sample_weight = np.where(y_tr == 1, pos_w, 1.0)
+            est.fit(X_tr, y_tr, clf__sample_weight=sample_weight)
+        else:
+            est.fit(X_tr, y_tr)
         fitted[name] = est
 
+    applied_pos_w = pos_w if (pos_w > 1.0 and candidate_kind in ("hist_gb", "random_forest")) else 1.0
+    logit_offset = float(np.log(applied_pos_w))
+
     raw_va = fitted["candidate"].predict_proba(X_va)[:, 1]
-    logits_va = _logit(raw_va).reshape(-1, 1)
+    adj_logits_va = _logit(raw_va) - logit_offset
+    adj_va = 1.0 / (1.0 + np.exp(-np.clip(adj_logits_va, -30.0, 30.0)))
+    logits_va = adj_logits_va.reshape(-1, 1)
     n_val_pos = int(np.sum(y_va == 1))
-    raw_va_brier = float(brier_score_loss(y_va, raw_va))
-    raw_va_logloss = float(log_loss(y_va, np.clip(raw_va, 1e-6, 1 - 1e-6), labels=[0, 1]))
+    adj_va_brier = float(brier_score_loss(y_va, adj_va))
+    adj_va_logloss = float(log_loss(y_va, np.clip(adj_va, 1e-6, 1 - 1e-6), labels=[0, 1]))
 
     calibrator: LogisticRegression | None = None
     c_candidates = (0.5,) if n_val_pos < 8 else (1e6, 1.0)
@@ -202,10 +254,10 @@ def run_experiment(
         cal_va = trial.predict_proba(logits_va)[:, 1]
         cal_brier = float(brier_score_loss(y_va, cal_va))
         cal_logloss = float(log_loss(y_va, np.clip(cal_va, 1e-6, 1 - 1e-6), labels=[0, 1]))
-        if cal_brier <= raw_va_brier + 1e-6 and cal_logloss <= raw_va_logloss + 1e-6:
+        if cal_brier <= adj_va_brier + 1e-6 and cal_logloss <= adj_va_logloss + 1e-6:
             calibrator = trial
             break
-    candidate = CalibratedModel(fitted["candidate"], calibrator)
+    candidate = CalibratedModel(fitted["candidate"], calibrator, logit_offset=logit_offset)
 
     probs_te = {
         "majority": fitted["majority"].predict_proba(X_te)[:, 1],

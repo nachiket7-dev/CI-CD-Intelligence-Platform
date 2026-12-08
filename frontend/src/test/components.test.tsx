@@ -697,6 +697,26 @@ describe("GitHub auth, workspace switcher, model switch & repo importer", () => 
         workspace={{
           ...SAMPLE_WORKSPACE,
           finished_github_runs: 180,
+          failed_github_runs: 1,
+          custom_model_version: null,
+        }}
+        canEdit={true}
+        onSelectMode={onSelectMode}
+        onTrainCustom={onTrainCustom}
+      />,
+    );
+
+    expect(screen.getByText("Needs failed runs")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.getByText(/more failed runs before custom training/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Train custom model" })).not.toBeInTheDocument();
+
+    rerender(
+      <WorkspaceModelSwitch
+        workspace={{
+          ...SAMPLE_WORKSPACE,
+          finished_github_runs: 180,
+          failed_github_runs: 12,
           custom_model_version: "v002-hist_gb",
         }}
         canEdit={true}

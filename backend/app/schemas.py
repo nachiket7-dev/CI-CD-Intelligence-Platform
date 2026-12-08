@@ -355,7 +355,9 @@ class WorkspaceOut(BaseModel):
     shared_model_version: str | None = None
     custom_model_version: str | None = None
     finished_github_runs: int = 0
+    failed_github_runs: int = 0
     min_custom_runs: int = 150
+    min_custom_failures: int = 5
     max_repos: int = 2
     max_sync_limit: int = 400
 

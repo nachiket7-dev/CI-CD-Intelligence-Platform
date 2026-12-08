@@ -57,6 +57,15 @@ def _workspace_out(db: Session, settings: Settings, ws: Workspace, ctx: AuthCont
         )
         or 0
     )
+    failed_github_runs = (
+        db.scalar(
+            select(func.count())
+            .select_from(Run)
+            .join(Outcome, Outcome.run_id == Run.id)
+            .where(Run.workspace_id == ws.id, Run.source == "github", Outcome.failed.is_(True))
+        )
+        or 0
+    )
     webhook_url = (
         f"{settings.public_base_url}/api/webhooks/github"
         if ws.slug == "public"
@@ -76,7 +85,9 @@ def _workspace_out(db: Session, settings: Settings, ws: Workspace, ctx: AuthCont
         shared_model_version=shared_model.version if shared_model else None,
         custom_model_version=custom_model.version if custom_model else None,
         finished_github_runs=int(finished_github_runs),
+        failed_github_runs=int(failed_github_runs),
         min_custom_runs=300 if ws.id == public_ws.id else settings.workspace_min_train_runs,
+        min_custom_failures=settings.workspace_min_train_failures,
         max_repos=settings.workspace_max_repos,
         max_sync_limit=settings.workspace_max_sync_limit,
     )
